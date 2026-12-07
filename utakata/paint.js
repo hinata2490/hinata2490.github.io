@@ -152,6 +152,7 @@
     ink.tile = ink.land(L.tile);
     ink.wood = ink.land(L.wood);
     ink.plaster = ink.land(L.plaster, true);
+    if (p.time === 'night') ink.plaster = mixc(ink.plaster, '#5d6a92', 0.35);
     ink.snow = ink.land(p.time === 'night' ? '#e4eaf6' : '#f4f1ea', true);
     ink.snowShade = mixc(ink.snow, ink.land('#8f9fbf', true), 0.45);
     ink.road = ink.land(p.season === 'winter' ? '#c9c6bf' : '#ddcfa9', true);
@@ -691,66 +692,75 @@
   }
   function drawFields(g, S) {
     var ink = S.ink, p = S.p, rr = makeRng(S.seed, 'fields'), A = S.A;
-    var y0 = S.vy + 0.03, y1 = 1.0, nr = 7;
+    var terr = S.terrain === 'hill' || S.terrain === 'mountain';
+    var y0 = S.vy + 0.03, y1 = 1.04, nr = terr ? 9 : 7;
     var tones = fieldTones(S);
-    var vpx = S.vx + S.side * 0.15, vpy = S.yH - 0.3;
     var rows = [];
-    for (var k = 0; k <= nr; k++) rows.push(y0 + (y1 - y0) * Math.pow(k / nr, 1.5) + (k > 0 && k < nr ? rr.range(-0.004, 0.004) : 0));
-    var bund = tones ? mixc(tones[1], ink.dark, S.snow > 0.8 ? 0.25 : 0.22) : mixc(ink.near, ink.dark, 0.25);
+    for (var k = 0; k <= nr; k++) rows.push(y0 + (y1 - y0) * Math.pow(k / nr, 1.5) + (k > 0 && k < nr ? rr.range(-0.003, 0.003) : 0));
+    // every field edge follows the same gentle contour of the land, deepening toward us: curves, not boards
+    var ph = rr() * 9, ph2 = rr() * 9, fq = rr.range(1.1, 1.9), curv = terr ? 0.42 : 0.16;
+    var wave = function (x) { return Math.sin(x * fq + ph) * 0.7 + Math.sin(x * fq * 2.3 + ph2) * 0.3; };
+    var rowAt = function (k, x) { var kk = clamp(k, 0, nr); var base = rows[Math.floor(kk)] + (rows[Math.ceil(kk)] - rows[Math.floor(kk)]) * (kk - Math.floor(kk)); return base + (base - S.yH) * curv * 0.5 * wave(x) * Math.min(1, kk / 2); };
+    S.rowAt = rowAt;
+    var step = 0.01;
+    var curve = function (k, xa, xb) { var out = []; for (var x = xa; x <= xb + 1e-6; x += step) out.push(x, rowAt(k, x)); return out; };
+    var bund = tones ? mixc(tones[1], ink.dark, S.snow > 0.8 ? 0.25 : 0.25) : mixc(ink.near, ink.dark, 0.3);
+    var vpx = S.vx + S.side * 0.15, vpy = S.yH - 0.3;
     var xAt = function (b, y) { return vpx + (b - vpx) * (y - vpy) / (1 - vpy); };
-    var segs = [];
+    var cutsAll = [];
     for (var r = 0; r < nr; r++) {
-      var ya = rows[r], yb = rows[r + 1], nearness = (r + 0.5) / nr;
-      // each strip is cut into a few irregular plots; cuts follow the perspective lines
-      var cuts = [-0.8], n = 1 + (rr() * 3 | 0), last = -1;
-      for (var c = 0; c < n; c++) cuts.push(rr.range(-0.2, A + 0.2));
-      cuts.push(A + 0.8); cuts.sort(function (a, b) { return a - b; });
+      var nearness = (r + 0.5) / nr;
+      var cuts = [-0.3], n = rr() * (terr ? 2 : 3) | 0, last = -1;
+      for (var c = 0; c < n; c++) cuts.push(rr.range(0.1, A - 0.1));
+      cuts.push(A + 0.3); cuts.sort(function (a, b) { return a - b; });
       for (var i = 0; i < cuts.length - 1; i++) {
         var col, ti;
-        if (!tones) { // flooded paddies: each a mirror of the sky
+        if (!tones) {
           col = mixc(mixc(ink.skyLow, ink.skyMid, rr.range(0.0, 0.35)), ink.skyTop, 0.05 + 0.4 * nearness);
-          if (rr() < 0.2) col = mixc(ink.near, ink.tree2, 0.3);
+          if (rr() < 0.15) col = mixc(ink.near, ink.tree2, 0.3);
         } else { do { ti = rr() * tones.length | 0; } while (ti === last && tones.length > 1); last = ti; col = tones[ti]; }
-        var b0 = cuts[i], b1 = cuts[i + 1];
-        g.fillStyle = css(col);
-        poly(g, [xAt(b0, ya), ya, xAt(b1, ya), ya, xAt(b1, yb), yb, xAt(b0, yb), yb]); g.fill();
-        segs.push([b0, b1, ya, yb]);
-        if (S.snow > 0.3 && S.snow <= 0.8) { // snowmelt: patches of old snow
+        var top = curve(r, cuts[i], cuts[i + 1]), bot = curve(r + 1, cuts[i], cuts[i + 1]);
+        var pts = top.slice(); for (var j = bot.length - 2; j >= 0; j -= 2) pts.push(bot[j], bot[j + 1]);
+        g.fillStyle = css(col); poly(g, pts); g.fill();
+        if (S.snow > 0.3 && S.snow <= 0.8) {
           g.fillStyle = css(ink.snow, 0.95);
-          for (var q = 0; q < 2; q++) {
-            var cx = lerp(xAt(b0, ya), xAt(b1, yb), rr()), cy = lerp(ya, yb, rr.range(0.3, 0.7));
-            g.beginPath(); g.ellipse(cx, cy, (yb - ya) * rr.range(2, 6), (yb - ya) * 0.32, 0, 0, TAU); g.fill();
-          }
+          for (var q = 0; q < 2; q++) { var cx = rr.range(cuts[i], cuts[i + 1]), cy = lerp(rowAt(r, cx), rowAt(r + 1, cx), rr.range(0.3, 0.7)), hh = rowAt(r + 1, cx) - rowAt(r, cx); g.beginPath(); g.ellipse(cx, cy, hh * rr.range(1.5, 5), hh * 0.3, 0, 0, TAU); g.fill(); }
         }
+        if (i > 0) cutsAll.push([r, cuts[i]]);
       }
-      // furrows / rows of plants: fine horizontal lines inside the strip, only on the near strips
-      if (r >= 3 && !S.flooded && S.snow <= 0.8 && !S.dark) {
-        g.strokeStyle = css(mixc(tones ? tones[0] : ink.near, ink.dark, 0.12), 0.35); g.lineWidth = 0.0007 + 0.0008 * nearness;
-        var nf = 3 + r;
+      // rows of young plants / stubble following the contour, on the near strips by day
+      if (r >= 2 && !S.flooded && S.snow <= 0.8 && !S.dark) {
+        g.strokeStyle = css(mixc(tones ? tones[0] : ink.near, ink.dark, 0.14), 0.4); g.lineWidth = 0.0007 + 0.0009 * nearness;
         g.beginPath();
-        for (var fq = 1; fq < nf; fq++) { var fy = lerp(ya, yb, fq / nf); g.moveTo(-0.1, fy); g.lineTo(A + 0.1, fy); }
+        for (var fI = 1; fI < 2 + r; fI++) { var kk = r + fI / (2 + r); for (var x = -0.05; x <= A + 0.05; x += 0.02) { var yy = rowAt(kk, x); if (x < -0.04) g.moveTo(x, yy); else g.lineTo(x, yy); } }
         g.stroke();
       }
     }
-    // bunds: the key-block lines between paddies
-    g.strokeStyle = css(bund, 0.75); g.lineCap = 'round';
-    for (var r2 = 1; r2 < nr; r2++) { g.lineWidth = 0.0007 + 0.002 * r2 / nr; g.beginPath(); g.moveTo(-0.1, rows[r2]); g.lineTo(A + 0.1, rows[r2]); g.stroke(); }
-    for (var sI = 0; sI < segs.length; sI++) {
-      var sg = segs[sI]; if (sg[0] < -0.5) continue;
-      g.lineWidth = 0.0007 + 0.002 * (sg[2] - y0) / (y1 - y0);
-      g.beginPath(); g.moveTo(xAt(sg[0], sg[2]), sg[2]); g.lineTo(xAt(sg[0], sg[3]), sg[3]); g.stroke();
+    // terrace risers and bunds: the carved lines of the land
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    for (var r2 = 1; r2 < nr; r2++) {
+      var nearK = r2 / nr, pts2 = curve(r2, -0.05, A + 0.05);
+      if (terr) { // the riser: a dark earth band under each terrace edge
+        g.strokeStyle = css(mixc(S.snow > 0.8 ? ink.snowShade : ink.near, ink.dark, 0.35)); g.lineWidth = (rows[r2 + 1] - rows[r2]) * 0.22;
+        g.beginPath(); for (var t = 0; t < pts2.length; t += 2) g.lineTo(pts2[t], pts2[t + 1] + (rows[r2 + 1] - rows[r2]) * 0.1); g.stroke();
+      }
+      g.strokeStyle = css(bund, 0.85); g.lineWidth = Math.max(S.kw * 0.8, 0.0007 + 0.0022 * nearK);
+      g.beginPath(); for (var t2 = 0; t2 < pts2.length; t2 += 2) g.lineTo(pts2[t2], pts2[t2 + 1]); g.stroke();
+      if (S.dark && S.p.time === 'night') { g.strokeStyle = css(mixc(ink.skyMid, '#c9d4ec', 0.4), 0.35); g.lineWidth = S.kw * 0.7; g.beginPath(); for (var t3 = 0; t3 < pts2.length; t3 += 2) g.lineTo(pts2[t3], pts2[t3 + 1] - S.kw); g.stroke(); }
     }
+    g.strokeStyle = css(bund, 0.8);
+    cutsAll.forEach(function (cI) { var r3 = cI[0], x = cI[1], ya = rowAt(r3, x), x2 = xAt(x, rowAt(r3 + 1, x)) - xAt(x, ya) + x, yb = rowAt(r3 + 1, x2); g.lineWidth = Math.max(S.kw * 0.8, 0.0007 + 0.0022 * r3 / nr); g.beginPath(); g.moveTo(x, ya); g.lineTo(x2, yb); g.stroke(); });
     S.fieldRows = rows; S.fieldX = xAt;
     if (p.weather === 'drought') {
       g.strokeStyle = css(mixc(tones[1], ink.dark, 0.35), 0.6); g.lineWidth = 0.0009;
-      for (var cI = 0; cI < 70; cI++) {
+      for (var cI2 = 0; cI2 < 70; cI2++) {
         var cx2 = rr() * A, cy2 = lerp(y0, y1, Math.pow(rr(), 0.6)), sc = 0.012 * (cy2 - S.yH) / 0.3;
         g.beginPath(); g.moveTo(cx2, cy2);
         for (var q2 = 0; q2 < 4; q2++) { cx2 += rr.range(-sc, sc); cy2 += rr.range(-sc, sc) * 0.3; g.lineTo(cx2, cy2); }
         g.stroke();
       }
     }
-    if (!S.flooded) drawMirrors(g, S, rows);
+    if (!S.flooded && !terr) drawMirrors(g, S, rows);
     if (p.harvest) drawHarvest(g, S, rows, xAt, null, rr);
     drawHedgerows(g, S, rows);
   }
@@ -761,6 +771,7 @@
     var lines = [{ r: 1 + (rr() * 2 | 0), from: rr.range(-0.05, 0.2), len: rr.range(0.3, 0.5) }, { r: 3 + (rr() * 2 | 0), from: rr.range(0.5, 0.75), len: rr.range(0.15, 0.3) }];
     for (var i = 0; i < lines.length; i++) {
       var L = lines[i], y = rows[L.r], s = S.houseScale(y);
+      if (S.terrain === 'hill' || S.terrain === 'mountain') { if (i === 1) continue; }
       var depth = clamp(1 - (y - S.yH) / 0.3, 0, 1) * 0.4;
       var dc = ink.atm(mixc(ink.tree, ink.dark, S.dark ? 0.35 : 0.22), depth);
       var lc = ink.atm(S.maple ? mixc(ink.bloom, ink.tree, 0.5) : mixc(ink.tree2, ink.tree, 0.3), depth);
@@ -1731,6 +1742,8 @@
     var o = { dk: dk, A_: A_ };
     o.wall = wall;
     o.wallEnd = mixc(wall, A_(ink.dark), kura ? 0.22 : 0.3);
+    o.plasterEnd = mixc(A_(ink.plaster), A_(ink.dark), S.p.time === 'night' ? 0.15 : 0.22);
+    o.timber = mixc(A_(ink.wood), A_(ink.dark), 0.35);
     o.snowy = S.snow > 0.5;
     o.roof = o.snowy ? A_(ink.snow) : A_(b.type === 'minka' ? ink.thatch : ink.tile);
     o.roofSide = o.snowy ? A_(ink.snowShade) : mixc(o.roof, A_(ink.dark), 0.32);
@@ -1751,12 +1764,20 @@
     ends.forEach(function (e) {
       var u = e[0];
       if ((f = face(S, b, [[u, 0, 0], [u, 0, D], [u, H, D], [u, H, 0]], [e[1], 0, 0]))) {
-        block(g, S, f, c.wallEnd, c.key, c.kw);
-        if (b.type !== 'kura' && !b.shop) { // board lines on wooden end walls
-          g.strokeStyle = css(mixc(c.wallEnd, c.dark, 0.25), 0.6); g.lineWidth = c.kw * 0.5; g.beginPath();
-          for (var v = 0.45; v < H; v += 0.45) seg3(g, S, b, [u, v, 0], [u, v, D]);
+        if (b.type !== 'kura') { // exposed timber frame with plaster between
+          block(g, S, f, c.plasterEnd, c.key, c.kw);
+          g.strokeStyle = css(c.timber); g.lineCap = 'butt';
+          g.lineWidth = c.kw * 2.6; g.beginPath();
+          for (var w = 0; w <= D + 0.01; w += D / Math.max(2, Math.round(D / 1.8))) seg3(g, S, b, [u, 0, w], [u, H, w]);
           g.stroke();
-        }
+          g.lineWidth = c.kw * 2; g.beginPath();
+          seg3(g, S, b, [u, H * 0.42, 0], [u, H * 0.42, D]); seg3(g, S, b, [u, H - 0.05, 0], [u, H - 0.05, D]);
+          g.stroke();
+          // a small window and a hung tool or basket, made from the seed
+          var er = makeRng(b.seedv, 'end' + u);
+          if (er() < 0.7) { var wz = er.range(0.4, D - 1.5); block(g, S, proj(S, b, [[u, 1.05, wz], [u, 1.05, wz + 0.9], [u, 1.75, wz + 0.9], [u, 1.75, wz]]), S.dark && er() < 0.6 ? c.lit : c.paper, c.key, c.kw); g.strokeStyle = css(c.timber); g.lineWidth = c.kw * 0.6; g.beginPath(); for (var lz = wz + 0.12; lz < wz + 0.9; lz += 0.13) seg3(g, S, b, [u, 1.05, lz], [u, 1.75, lz]); g.stroke(); }
+          if (er() < 0.5) { var hz = er.range(0.5, D - 1); block(g, S, proj(S, b, [[u, 1.2, hz], [u, 1.2, hz + 0.6], [u, 1.6, hz + 0.5], [u, 1.6, hz + 0.1]]), mixc(c.timber, ink.paper, 0.3), c.key, c.kw * 0.8); }
+        } else block(g, S, f, c.wallEnd, c.key, c.kw);
         if (b.type === 'kura') { g.fillStyle = css(c.dark); poly(g, proj(S, b, [[u, 0, 0], [u, 0, D], [u, 0.8, D], [u, 0.8, 0]])); g.fill(); }
       }
       if (!b.hip && (f = face(S, b, [[u, ey, -0.02], [u, ey, D + 0.02], [u, H + R, D / 2]], [e[1], 0, 0]))) block(g, S, f, c.wallEnd, c.key, c.kw);
@@ -1902,7 +1923,7 @@
         for (var lu = u + 0.08; lu < u + bw; lu += 0.1) seg3(g, S, b, [lu, v0, -0.05], [lu, v1, -0.05]);
         seg3(g, S, b, [u, (v0 + v1) / 2, -0.05], [u + bw, (v0 + v1) / 2, -0.05]);
         g.stroke();
-        if (lit) b.spills.push([u, u + bw, 0.6]);
+        
         // under the window: firewood or a planter
         if (rr() < 0.45) drawWoodpile(g, S, b, u + 0.1, Math.min(u + bw - 0.1, u + 1.8), c);
       } else if (kind === 'shutter') {
@@ -2075,7 +2096,7 @@
     S.nearSide = r() < 0.5 ? -1 : 1;
     S.cornerSide = -S.nearSide;
     [-1, 1].forEach(function (side) {
-      var z = side === S.nearSide ? r.range(1.6, 2.6) : r.range(4.5, 7.5);
+      var z = side === S.nearSide ? r.range(2.4, 3.6) : r.range(5, 8);
       if (side !== S.nearSide) gaps.push({ side: side, z0: 1, z1: z, near: true });
       while (z < S.zEnd) {
         if (z > 6 && r() < (p.kind === 'hamlet' ? 0.4 : 0.22)) { var gl = r.range(2.5, 6); gaps.push({ side: side, z0: z, z1: z + gl }); z += gl; continue; }
@@ -2140,7 +2161,7 @@
     if (b.ridgeTop && makeRng(b.seedv, 'sm')() < (p.shortage ? 0.1 : p.time === 'night' ? 0.2 : 0.35)) S.smokes.push({ x: b.ridgeTop[0], y: b.ridgeTop[1], s: 0.8 * pxlen(S, b.z0 + b.L / 2), ph: b.seedv % 50 });
   }
   function spill(g, S, b, sp) {
-    var ink = S.ink, a = S.snow > 0.5 ? 0.42 : 0.3, reach = 2.4 * sp[2];
+    var ink = S.ink, a = S.snow > 0.5 ? 0.32 : 0.22, reach = 1.6 * sp[2];
     var pts = proj(S, b, [[sp[0], 0, -0.05], [sp[1], 0, -0.05], [sp[1] + 0.5, 0, -reach], [sp[0] - 0.5, 0, -reach]]);
     g.fillStyle = css(ink.light, a * (S.p.time === 'night' ? 1 : 0.7)); poly(g, pts); g.fill();
   }
