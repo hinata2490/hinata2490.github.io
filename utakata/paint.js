@@ -1565,7 +1565,7 @@
       return;
     }
     if (kind === 'shrine') { // a roadside shrine and a stone marker
-      var sx2 = road + (road < oppEdge ? 1 : -1) * rr.range(0.1, 0.16), sy2 = S.bank(sx2) + 0.03, k2 = 0.11;
+      var sx2 = road + (road < oppEdge ? 1 : -1) * rr.range(0.1, 0.16), sy2 = S.bank(sx2) + 0.03, k2 = 0.16;
       var stone = S.snow > 0.5 ? mixc(ink.snowShade, ink.dark, 0.2) : mixc(ink.plaster, ink.dark, 0.4), wood = mixc(ink.wood, ink.dark, S.dark ? 0.4 : 0.15);
       block(g, S, [sx2 - k2 * 0.45, sy2, sx2 + k2 * 0.45, sy2, sx2 + k2 * 0.4, sy2 - k2 * 0.25, sx2 - k2 * 0.4, sy2 - k2 * 0.25], stone, key, kw);
       block(g, S, [sx2 - k2 * 0.3, sy2 - k2 * 0.25, sx2 + k2 * 0.3, sy2 - k2 * 0.25, sx2 + k2 * 0.3, sy2 - k2 * 0.75, sx2 - k2 * 0.3, sy2 - k2 * 0.75], wood, key, kw);
@@ -1579,25 +1579,25 @@
       return;
     }
     // fence and a persimmon tree
-    var fx0 = x - 0.22, fx1 = x + 0.22, bam = S.dark ? mixc(ink.field, ink.dark, 0.6) : mixc(ink.field, ink.thatch, 0.5);
-    var tx = x + rr.range(-0.08, 0.08), ty = S.bank(tx) + 0.01, th = 0.3;
+    var fx0 = x - 0.32, fx1 = x + 0.32, bam = S.dark ? mixc(ink.field, ink.dark, 0.6) : mixc(ink.field, ink.thatch, 0.5);
+    var tx = x + rr.range(-0.12, 0.12), ty = S.bank(tx) + 0.03, th = 0.42;
     var trunk = mixc(ink.dark, ink.wood, S.dark ? 0.1 : 0.3), rr2 = makeRng(S.seed, 'kaki');
-    g.fillStyle = css(trunk); taper(g, tx, ty, tx - 0.02, ty - th * 0.5, tx + 0.01, ty - th, 0.016, 0.008); g.strokeStyle = css(key); g.lineWidth = kw; g.stroke();
+    g.fillStyle = css(trunk); taper(g, tx, ty, tx - 0.03, ty - th * 0.5, tx + 0.01, ty - th, 0.022, 0.01); g.strokeStyle = css(key); g.lineWidth = kw; g.stroke();
     var tips = [];
     (function br(x0, y0, len, ang, w, d) {
       var x1 = x0 + Math.sin(ang) * len, y1 = y0 - Math.cos(ang) * len;
       g.strokeStyle = css(trunk); g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo((x0 + x1) / 2 + len * 0.15, (y0 + y1) / 2, x1, y1); g.stroke();
       if (d === 0) { tips.push([x1, y1]); return; }
       for (var i = 0; i < 2 + (rr2() < 0.4 ? 1 : 0); i++) br(x1, y1, len * rr2.range(0.6, 0.78), ang + rr2.range(-0.8, 0.8), w * 0.65, d - 1);
-    })(tx + 0.01, ty - th, 0.07, rr2.range(-0.3, 0.3), 0.006, 4);
+    })(tx + 0.01, ty - th, 0.1, rr2.range(-0.3, 0.3), 0.008, 4);
     var leaves = !S.bare && p.season !== 'winter';
-    if (leaves) { var lc = p.season === 'autumn' ? mixc(ink.bloom, ink.field, 0.4) : ink.tree2; g.fillStyle = css(mixc(lc, ink.dark, S.dark ? 0.5 : 0.15)); tips.forEach(function (tp) { for (var q = 0; q < 3; q++) { g.beginPath(); g.ellipse(tp[0] + rr2.range(-0.015, 0.015), tp[1] + rr2.range(-0.01, 0.01), 0.012, 0.006, rr2.range(-1, 1), 0, TAU); g.fill(); } }); }
+    if (leaves) { var lc = p.season === 'autumn' ? mixc(ink.bloom, ink.field, 0.4) : ink.tree2; g.fillStyle = css(mixc(lc, ink.dark, S.dark ? 0.5 : 0.15)); tips.forEach(function (tp) { for (var q = 0; q < 3; q++) { g.beginPath(); g.ellipse(tp[0] + rr2.range(-0.02, 0.02), tp[1] + rr2.range(-0.012, 0.012), 0.016, 0.008, rr2.range(-1, 1), 0, TAU); g.fill(); } }); }
     if (p.season === 'autumn' || (p.season === 'winter' && p.month <= 12)) { // the fruit, left on the bare branches
-      var fc = ink.land('#e0702c'); tips.forEach(function (tp, i) { if (i % 2) return; g.fillStyle = css(S.dark ? mixc(fc, ink.dark, 0.35) : fc); g.beginPath(); g.arc(tp[0], tp[1] + 0.006, 0.0065, 0, TAU); g.fill(); g.strokeStyle = css(key); g.lineWidth = kw * 0.5; g.stroke(); if (S.snow > 0.5) { g.fillStyle = css(ink.snow); g.beginPath(); g.arc(tp[0], tp[1] + 0.002, 0.004, Math.PI, TAU); g.fill(); } });
+      var fc = ink.land('#e0702c'); tips.forEach(function (tp, i) { if (i % 2) return; g.fillStyle = css(S.dark ? mixc(fc, ink.dark, 0.35) : fc); g.beginPath(); g.arc(tp[0], tp[1] + 0.008, 0.009, 0, TAU); g.fill(); g.strokeStyle = css(key); g.lineWidth = kw * 0.5; g.stroke(); if (S.snow > 0.5) { g.fillStyle = css(ink.snow); g.beginPath(); g.arc(tp[0], tp[1] + 0.002, 0.004, Math.PI, TAU); g.fill(); } });
     }
     // the fence: posts and three rails of split bamboo
-    for (var fxp = fx0; fxp <= fx1; fxp += 0.045) { var fy = S.bank(fxp) + 0.02; block(g, S, [fxp - 0.004, fy, fxp + 0.004, fy, fxp + 0.004, fy - 0.09, fxp - 0.004, fy - 0.09], bam, key, kw * 0.7); }
-    for (var rl = 0; rl < 3; rl++) { g.strokeStyle = css(key); g.lineWidth = kw * 2.4; g.beginPath(); for (var fx2 = fx0 - 0.01; fx2 <= fx1 + 0.01; fx2 += 0.01) g.lineTo(fx2, S.bank(fx2) + 0.02 - 0.02 - rl * 0.028); g.stroke(); g.strokeStyle = css(bam); g.lineWidth = kw * 1.2; g.stroke(); }
+    for (var fxp = fx0; fxp <= fx1; fxp += 0.06) { var fy = S.bank(fxp) + 0.04; block(g, S, [fxp - 0.006, fy, fxp + 0.006, fy, fxp + 0.006, fy - 0.15, fxp - 0.006, fy - 0.15], bam, key, kw * 0.7); }
+    for (var rl = 0; rl < 3; rl++) { g.strokeStyle = css(key); g.lineWidth = kw * 2.4; g.beginPath(); for (var fx2 = fx0 - 0.01; fx2 <= fx1 + 0.01; fx2 += 0.01) g.lineTo(fx2, S.bank(fx2) + 0.04 - 0.035 - rl * 0.045); g.stroke(); g.strokeStyle = css(bam); g.lineWidth = kw * 1.4; g.stroke(); }
   }
   function reeds(g, S, x, y, h, rr) {
     var ink = S.ink, c = S.bare ? mixc(ink.field, ink.thatch, 0.4) : mixc(ink.tree2, ink.field, S.gold ? 0.6 : 0.2);
@@ -2067,7 +2067,7 @@
             seg3(g, S, b, [u, dh * 0.5, -0.04], [u + bw, dh * 0.5, -0.04]);
             g.stroke();
           }
-          if (lit && open && rr() < 0.6) { // someone stands in the light
+          if (lit && open && rr() < 0.6 && b !== S.home) { // someone stands in the light
             var pz = W3(b, u + bw * 0.5, 0, 0.6), pp = P3(S, pz[0], 0, pz[2]);
             person(g, S, pp[0], pp[1], 1.55 * pxlen(S, pz[2]), mixc(c.dark, ink.wood, 0.2), 'door', rr, 0);
           }
