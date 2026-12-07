@@ -91,11 +91,11 @@ pub struct Sky {
     pub hail_slot: Option<&'static str>,
 }
 
-/// The part of the day a hailstorm on `day` over `s` fell in: 0 morning,
-/// 1 midday, 2 evening. Hail comes out of the heat that builds through the
-/// day, so midday and evening are likelier than morning.
+/// The part of the day the hailstorm over `s` on `day` fell in (0 morning,
+/// 1 midday, 2 evening): the slot of that day's Hail event, the same one the
+/// news and the chronicle tell it at.
 pub fn hail_slot(w: &World, s: SettleId, day: Day) -> u8 {
-    [0, 1, 1, 1, 2, 2][Rng::keyed(w.seed, s.0 as u64, day as i64, crate::purposes::HAIL_SLOT).below(6) as usize]
+    w.log.at(s).iter().rev().map(|&e| &w.log.events[e.ix()]).take_while(|e| e.day >= day).find(|e| e.kind == EventKind::Hail && e.day == day).map_or_else(|| crate::world::hail_slot_of(w.seed, s, day), |e| e.slot.min(3))
 }
 
 /// The sky over `s` now, read from the same sentence the scene shows.

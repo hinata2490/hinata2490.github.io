@@ -50,10 +50,76 @@ pub const MAX_STEP_DAYS: i64 = 36_000;
 const STEP_EVENT_CAP: usize = 200;
 const NEWS_CAP: usize = 200;
 
-/// One host session: holds at most one world.
+/// One host session: holds at most one world, and the journal of what was
+/// done to it since `new` (the request that made it, then every command that
+/// can change it, with the day before and after). The journal is what an
+/// unravelling replays: the world is deterministic from its seed and the
+/// traveller's actions.
 #[derive(Default)]
 pub struct Session {
     world: Option<World>,
+    journal: Option<Journal>,
+}
+
+#[derive(Clone, Debug)]
+struct Journal {
+    /// The `new` request, and the day the world it made stood at.
+    new: Value,
+    start: Day,
+    entries: Vec<Entry>,
+}
+
+#[derive(Clone, Debug)]
+struct Entry {
+    req: Value,
+    before: Day,
+    after: Day,
+}
+
+/// Commands that can change the world (the rest only read it).
+const CHANGES: [&str; 17] = ["step", "travel", "wait", "pass", "cast", "study", "analyse", "save_working", "persona", "talk", "say", "pray", "accept", "dwell", "court", "trace", "unravel"];
+
+/// Run one world command.
+fn run(w: &mut World, cmd: &str, req: &Value) -> Result<Value, String> {
+    match cmd {
+        "step" => cmd_step(w, req),
+        "summary" => Ok(summary(w)),
+        "map" => Ok(cmd_map(w)),
+        "settlement" => cmd_settlement(w, req),
+        "people" => cmd_people(w, req),
+        "person" => cmd_person(w, req),
+        "chronicle" => cmd_chronicle(w, req),
+        "search" => cmd_search(w, req),
+        "state_hash" => Ok(json!({ "hash": state_hash(w) })),
+        "save" => serde_json::to_string(w).map(|data| json!({ "data": data })).map_err(|e| format!("save failed: {e}")),
+        "metrics" => Ok(cmd_metrics(w, req)),
+        "calendar" => cmd_calendar(w, req),
+        "travel" => cmd_travel(w, req),
+        "wait" => cmd_wait(w, req),
+        "scene" => cmd_scene(w, req),
+        "lore" => cmd_lore(w, req),
+        "knows" => cmd_knows(w, req),
+        "persona" => cmd_persona(w, req),
+        "grimoire" => cmd_grimoire(w),
+        "magic" => cmd_magic(w, req),
+        "compose" => cmd_compose(w, req),
+        "cast" => cmd_cast(w, req),
+        "study" => cmd_study(w, req),
+        "analyse" => cmd_analyse(w, req),
+        "notebook" => cmd_notebook(w, req),
+        "save_working" => cmd_save_working(w, req),
+        "talk" => cmd_talk(w, req),
+        "say" => cmd_say(w, req),
+        "pray" => cmd_pray(w, req),
+        "accept" => cmd_accept(w, req),
+        "dwell" => cmd_dwell(w, req),
+        "mages" => cmd_mages(w, req),
+        "court" => cmd_court(w, req),
+        "trace" => cmd_trace(w),
+        "route" => cmd_route(w, req),
+        "pass" => cmd_pass(w, req),
+        _ => cmd_graveyard(w, req),
+    }
 }
 
 impl Session {
@@ -63,7 +129,7 @@ impl Session {
 
     /// A session over a world already made (native tools and tests).
     pub fn from_world(w: World) -> Session {
-        Session { world: Some(w) }
+        Session { world: Some(w), journal: None }
     }
 
     /// The world, for native tools and tests.
@@ -89,47 +155,20 @@ impl Session {
             "ping" => return json!({ "ok": true, "kernel": "utakata", "api": API_VERSION }),
             "new" => self.cmd_new(req),
             "load" => self.cmd_load(req),
+            "unravel" => self.cmd_unravel(req),
             "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" | "persona" | "grimoire" | "magic" | "compose" | "cast" | "study" | "analyse" | "notebook" | "save_working" | "talk" | "say" | "pray" | "accept" | "dwell" | "mages" | "court" | "trace" | "route" | "pass" => match self.world.as_mut() {
                 None => Err("no world yet: send {\"cmd\":\"new\",\"seed\":1} first".to_string()),
-                Some(w) => match cmd {
-                    "step" => cmd_step(w, req),
-                    "summary" => Ok(summary(w)),
-                    "map" => Ok(cmd_map(w)),
-                    "settlement" => cmd_settlement(w, req),
-                    "people" => cmd_people(w, req),
-                    "person" => cmd_person(w, req),
-                    "chronicle" => cmd_chronicle(w, req),
-                    "search" => cmd_search(w, req),
-                    "state_hash" => Ok(json!({ "hash": state_hash(w) })),
-                    "save" => serde_json::to_string(w).map(|data| json!({ "data": data })).map_err(|e| format!("save failed: {e}")),
-                    "metrics" => Ok(cmd_metrics(w, req)),
-                    "calendar" => cmd_calendar(w, req),
-                    "travel" => cmd_travel(w, req),
-                    "wait" => cmd_wait(w, req),
-                    "scene" => cmd_scene(w, req),
-                    "lore" => cmd_lore(w, req),
-                    "knows" => cmd_knows(w, req),
-                    "persona" => cmd_persona(w, req),
-                    "grimoire" => cmd_grimoire(w),
-                    "magic" => cmd_magic(w, req),
-                    "compose" => cmd_compose(w, req),
-                    "cast" => cmd_cast(w, req),
-                    "study" => cmd_study(w, req),
-                    "analyse" => cmd_analyse(w, req),
-                    "notebook" => cmd_notebook(w, req),
-                    "save_working" => cmd_save_working(w, req),
-                    "talk" => cmd_talk(w, req),
-                    "say" => cmd_say(w, req),
-                    "pray" => cmd_pray(w, req),
-                    "accept" => cmd_accept(w, req),
-                    "dwell" => cmd_dwell(w, req),
-                    "mages" => cmd_mages(w, req),
-                    "court" => cmd_court(w, req),
-                    "trace" => cmd_trace(w),
-                    "route" => cmd_route(w, req),
-                    "pass" => cmd_pass(w, req),
-                    _ => cmd_graveyard(w, req),
-                },
+                Some(w) => {
+                    let before = w.day;
+                    let r = run(w, cmd, req);
+                    if CHANGES.contains(&cmd) {
+                        let after = w.day;
+                        if let Some(j) = self.journal.as_mut() {
+                            j.entries.push(Entry { req: req.clone(), before, after });
+                        }
+                    }
+                    r
+                }
             },
             other => Err(format!("unknown cmd: {other}")),
         };
@@ -157,7 +196,9 @@ impl Session {
         };
         let w = worldgen::generate_with(seed, preroll);
         let out = summary(&w);
+        let start = w.day;
         self.world = Some(w);
+        self.journal = Some(Journal { new: json!({ "cmd": "new", "seed": seed.to_string(), "preroll_years": preroll }), start, entries: Vec::new() });
         Ok(out)
     }
 
@@ -167,6 +208,139 @@ impl Session {
         w.after_load();
         let out = summary(&w);
         self.world = Some(w);
+        // a loaded world has no journal: it cannot be unravelled (replay its actions instead)
+        self.journal = None;
+        Ok(out)
+    }
+}
+
+impl Session {
+    /// The traveller uses an old power's leave to unravel time: the world goes
+    /// back to the morning of `day` (at most `powers::UNRAVEL_DAYS` back, and
+    /// not before the start of the present course), rebuilt by replaying the
+    /// journal from the seed. The traveller keeps what they knew and remember
+    /// (notebook, workings, insights, theory, people met, conversations) and
+    /// the memory of the unlived days; no one else remembers. The power
+    /// remembers. The leave is spent, and its price paid, in the new course.
+    /// The client's journal for this world is its old one with this request
+    /// appended (`append`): replaying that reproduces this state.
+    fn cmd_unravel(&mut self, req: &Value) -> Result<Value, String> {
+        let w = self.world.as_ref().ok_or("no world yet")?;
+        let j = self.journal.clone().ok_or("this world was loaded from saved data; unravelling needs its journal (replay the actions from new instead)")?;
+        if w.player.travelling.is_some() {
+            return Err("on the road".into());
+        }
+        let i = w.player.dispensations.iter().position(|d| d.state == 1 && d.domain == crate::magic::DOM_TIME && d.uses > 0 && (d.until == 0 || d.until >= w.day)).ok_or("no leave to unravel time is held")?;
+        let k = w.player.dispensations[i].grantor as usize;
+        let to = match opt_int(req, "day")? {
+            Some(d) => d as Day,
+            None => w.day - need_int(req, "days_back")? as Day,
+        };
+        // the present course: since the world was made, or since the last unravelling landed
+        let last = j.entries.iter().rposition(|e| e.req.get("cmd").and_then(Value::as_str) == Some("unravel"));
+        let course_start = match last {
+            Some(u) => j.entries[u].after,
+            None => j.start,
+        };
+        let floor = (w.day - crate::powers::UNRAVEL_DAYS).max(course_start);
+        if to >= w.day || to < floor {
+            return Err(format!("day must be in {floor}..{} (the leave reaches {} days back, not before this course began)", w.day - 1, crate::powers::UNRAVEL_DAYS));
+        }
+        // rebuild: everything up to the last unravelling, then this course's actions that ended by `to`
+        let mut s2 = Session::new();
+        let r = s2.dispatch(&j.new);
+        if r.get("ok") != Some(&Value::Bool(true)) {
+            return Err("could not remake the world".into());
+        }
+        let keep_upto = last.map_or(0, |u| u + 1);
+        for e in &j.entries[..keep_upto] {
+            s2.dispatch(&e.req);
+        }
+        for e in &j.entries[keep_upto..] {
+            if e.before < to && e.after <= to {
+                s2.dispatch(&e.req);
+            } else {
+                break;
+            }
+        }
+        let old = self.world.take().expect("checked");
+        let mut nw = s2.world.take().expect("made");
+        if nw.day < to {
+            nw.step(to - nw.day);
+        }
+        nw.player.slot = 0;
+        let from = old.day;
+        // what the traveller carries back
+        let same_event = |id: EventId| -> bool {
+            id.is_some() && id.ix() < nw.log.len() && id.ix() < old.log.len() && {
+                let (a, b) = (&nw.log.events[id.ix()], &old.log.events[id.ix()]);
+                a.kind == b.kind && a.day == b.day && a.place == b.place && a.actor == b.actor
+            }
+        };
+        let mut notebook = old.player.notebook.clone();
+        for o in notebook.iter_mut() {
+            if !same_event(o.event) {
+                o.event = EventId::NONE;
+            }
+        }
+        let mut grimoire = old.player.grimoire.clone();
+        for g in grimoire.iter_mut() {
+            if !same_event(g.event) {
+                g.event = EventId::NONE;
+            }
+        }
+        let lines: Vec<String> = old.log.events.iter().filter(|e| e.day >= to && e.people().any(|p| p == crate::mage::PLAYER) && !same_event(e.id)).map(|e| n::render_event(&old, e)).take(60).collect();
+        {
+            let p = &mut nw.player;
+            p.notebook = notebook;
+            p.grimoire = grimoire;
+            p.insights = old.player.insights.clone();
+            p.grasp = old.player.grasp.clone();
+            p.theory = old.player.theory.clone();
+            p.theory_local = old.player.theory_local.clone();
+            p.played = old.player.played.clone();
+            p.sight = old.player.sight.max(p.sight);
+            for &m in &old.player.met {
+                if !p.met.contains(&m) && m.ix() < nw.persons.len() {
+                    p.met.push(m);
+                }
+            }
+            p.met.sort();
+            p.dispensations = old.player.dispensations.clone();
+            p.unlived = old.player.unlived.clone();
+            p.unlived.push(Unlived { to, from, lines: lines.clone() });
+            p.conv = None;
+        }
+        // the powers stand outside the thread: what they remember, they keep
+        for (q, op) in old.powers.iter().enumerate() {
+            if let Some(np) = nw.powers.get_mut(q) {
+                np.unravelled = op.unravelled.clone();
+                np.favour = op.favour;
+            }
+        }
+        if let Some(np) = nw.powers.get_mut(k) {
+            np.unravelled.push((from, to));
+        }
+        let mut ev = nw.ev(EventKind::Unravelled, nw.player.loc).actor(crate::mage::PLAYER).a(from as i32).b(k as i32).sig(1).reason(crate::events::Reason::Magic);
+        ev.witnesses = Vec::new();
+        let id = nw.commit(ev);
+        crate::magic::spend_dispensation(&mut nw, i, id);
+        let here = nw.player.loc;
+        let out = json!({
+            "from_day": from,
+            "to_day": nw.day,
+            "date": n::date_text(nw.day),
+            "event": id.0,
+            "text": n::render_event(&nw, &nw.log.events[id.ix()]),
+            "memories": lines,
+            "append": req.clone(),
+            "journal": std::iter::once(j.new.clone()).chain(j.entries.iter().map(|e| e.req.clone())).chain(std::iter::once(req.clone())).collect::<Vec<Value>>(),
+            "scene": scene_json(&nw, here),
+        });
+        let mut j2 = j;
+        j2.entries.push(Entry { req: req.clone(), before: from, after: nw.day });
+        self.world = Some(nw);
+        self.journal = Some(j2);
         Ok(out)
     }
 }
@@ -408,6 +582,11 @@ fn player_json(w: &World) -> Value {
         "kin": kin,
         "dwelling": crate::dwell::ROLES.get(w.player.dwelling as usize).map_or("none", |r| r.0),
         "courts": w.player.pursuits.iter().enumerate().map(|(i, p)| json!({ "realm": p.realm.0, "realm_name": w.realms[p.realm.ix()].name, "stage": crate::gift::PURSUIT[(p.stage as usize).min(crate::gift::PURSUIT.len() - 1)], "status": crate::court::STATUS[(p.status as usize).min(crate::court::STATUS.len() - 1)], "awaiting": crate::court::AWAIT[(p.awaiting as usize).min(4)], "attempt": attempt_json(w, i) })).collect::<Vec<_>>(),
+        "unravel": w.player.dispensations.iter().position(|d| d.state == 1 && d.domain == crate::magic::DOM_TIME && d.uses > 0 && (d.until == 0 || d.until >= w.day)).map(|i| {
+            let last = w.log.events.iter().rev().take(200_000).find(|e| e.kind == EventKind::Unravelled).map_or(0, |e| e.day);
+            json!({ "index": i, "earliest": (w.day - crate::powers::UNRAVEL_DAYS).max(last), "latest": w.day - 1, "power": w.powers.get(w.player.dispensations[i].grantor as usize).map(|p| p.name.clone()) })
+        }),
+        "unlived": w.player.unlived.iter().map(|u| json!({ "to": u.to, "from": u.from, "lines": u.lines })).collect::<Vec<_>>(),
     })
 }
 

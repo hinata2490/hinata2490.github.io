@@ -373,6 +373,13 @@ impl World {
 }
 
 /// A plausible time of day per kind, keyed so that it is stable.
+/// The part of the day a hailstorm over `s` on `day` falls in, when nothing
+/// else set it: 0 morning, 1 midday, 2 evening. Hail comes out of the heat
+/// that builds through the day, so midday and evening are likelier.
+pub fn hail_slot_of(seed: u64, s: SettleId, day: Day) -> u8 {
+    [0, 1, 1, 1, 2, 2][Rng::keyed(seed, s.0 as u64, day as i64, P::HAIL_SLOT).below(6) as usize]
+}
+
 fn default_slot(seed: u64, ev: &Event) -> u8 {
     use EventKind::*;
     let r = Rng::keyed(seed, ev.id.0 as u64, ev.day as i64, P::EVENT_SLOT).below(100);
@@ -388,7 +395,8 @@ fn default_slot(seed: u64, ev: &Event) -> u8 {
     };
     match ev.kind {
         Born | Died => pick([25, 15, 20, 40]),
-        Funeral | Harvest | Cleared | Moved | Left | TookUpWork | Hail => pick([55, 35, 10, 0]),
+        Hail => hail_slot_of(seed, ev.place, ev.day),
+        Funeral | Harvest | Cleared | Moved | Left | TookUpWork => pick([55, 35, 10, 0]),
         Married | CameOfAge | Betrothed | FinishedApprenticeship | Arrived => pick([10, 55, 35, 0]),
         FellIll | TookToBed | Recovered | BeganToFail => pick([35, 20, 30, 15]),
         Fire | Flood => pick([10, 10, 30, 50]),

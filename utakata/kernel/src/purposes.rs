@@ -111,3 +111,4 @@ pub const LAND_CLAIM: u32 = 130; // settlement, year: who reaches for dense land
 pub const HAIL_SLOT: u32 = 131; // settlement, day: the part of the day a hailstorm fell in
 pub const POWER_AGE: u32 = 132; // power: how old a power is, and whom it answers to
 pub const COURT_TEXT: u32 = 133; // court x event: which wording of a court scene
+pub const MEMORY_PRICE: u32 = 134; // dispensation x day: which remembered thing a power takes

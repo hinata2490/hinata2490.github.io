@@ -1387,6 +1387,7 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
         Elven => crate::elves::elven_text(w, ev, &at),
         Mislaid => crate::gift::mislaid_text(w, ev, &at),
         Rebuilt => crate::presence::rebuilt_text(w, ev, &at),
+        Unravelled => crate::powers::unravelled_text(w, ev, &at),
     }
 }
 

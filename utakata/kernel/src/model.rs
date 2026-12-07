@@ -995,6 +995,10 @@ pub struct Power {
     /// then it deals with no one).
     #[serde(default)]
     pub wants: u8,
+    /// Unravellings it allowed: (the day left behind, the day gone back to).
+    /// It remembers them; it is outside the thread it unpicked.
+    #[serde(default)]
+    pub unravelled: Vec<(Day, Day)>,
 }
 
 /// What peers have made of the traveller's degree, and what follows from it.
@@ -1193,12 +1197,26 @@ pub struct Player {
     /// Word of the traveller on its way from mouth to mouth.
     #[serde(default)]
     pub tellings: Vec<Telling>,
+    /// Days the traveller lived and then unravelled: remembered by them (and
+    /// by the power that allowed it), by no one else.
+    #[serde(default)]
+    pub unlived: Vec<Unlived>,
+}
+
+/// A stretch of days that happened for the traveller and then did not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unlived {
+    /// The day they went back to, and the day they left behind.
+    pub to: Day,
+    pub from: Day,
+    /// What they remember of it (sentences as they were then).
+    pub lines: Vec<String>,
 }
 
 impl Player {
     /// Standing in `loc` from `day`, as nobody in particular.
     pub fn at(loc: SettleId, day: Day) -> Player {
-        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, grasp: Grasp::default(), grimoire: Vec::new(), insights: Vec::new(), mana: 0, mana_max: 0, theory: LawParams::default(), theory_local: Vec::new(), notebook: Vec::new(), dispensations: Vec::new(), stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new(), born_in: SettleId::NONE, born: 0, house: 0, kin: Vec::new(), sight: 0, pursuits: Vec::new(), dwelling: 0, dwelling_since: 0, left_home: 0, tellings: Vec::new() }
+        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, grasp: Grasp::default(), grimoire: Vec::new(), insights: Vec::new(), mana: 0, mana_max: 0, theory: LawParams::default(), theory_local: Vec::new(), notebook: Vec::new(), dispensations: Vec::new(), stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new(), born_in: SettleId::NONE, born: 0, house: 0, kin: Vec::new(), sight: 0, pursuits: Vec::new(), dwelling: 0, dwelling_since: 0, left_home: 0, tellings: Vec::new(), unlived: Vec::new() }
     }
 }
 

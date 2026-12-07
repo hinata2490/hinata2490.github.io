@@ -98,8 +98,10 @@ pub fn seed(w: &mut World) {
         let idx = w.powers.len() as u16;
         let elder = matches!(domain, D_TIME | D_DEATH);
         // an old power's own reason for dealing with anyone, keyed to it
-        let wants = if elder { 1 + Rng::keyed(w.seed, i as u64, 0, P::POWER_AGE).below(3) as u8 } else { 0 };
-        w.powers.push(Power { name, domain, temper, store, seat: s, held_until: 0, answered: 0, favour: 0, elder, liege: NONE_POWER, wants });
+        // (the old one of the woods has a keeper in its hamlet; what it lacks is
+        // to know what a long life holds, or what it was before it thinned)
+        let wants = if domain == D_TIME { 2 + Rng::keyed(w.seed, i as u64, 0, P::POWER_AGE).below(2) as u8 } else if elder { 1 + Rng::keyed(w.seed, i as u64, 0, P::POWER_AGE).below(3) as u8 } else { 0 };
+        w.powers.push(Power { name, domain, temper, store, seat: s, held_until: 0, answered: 0, favour: 0, elder, liege: NONE_POWER, wants, unravelled: Vec::new() });
         w.sm(s).power = idx;
     }
     // the small power of the village nearest an old one's seat lives in its
@@ -343,6 +345,17 @@ fn dealer(w: &World, k: u16, kept: i32) -> Option<u16> {
     }
 }
 
+/// How far back a granted unravelling reaches, in days from when it is used.
+pub const UNRAVEL_DAYS: i32 = 30;
+
+/// The unravelling, as the course that goes on records it.
+pub fn unravelled_text(w: &World, ev: &Event, at: &str) -> String {
+    let who = crate::narrate::person_ref(w, ev.actor, crate::narrate::RefStyle::Trade, ev.day);
+    let power = w.powers.get(ev.b.max(0) as usize).map_or("古い方".to_string(), |p| p.name.clone());
+    let n = crate::narrate::kanji((ev.a - ev.day).max(1));
+    format!("{at}{who}は、{n}日先から戻ってきた。そのあいだに起きたことを覚えているのは、{who}と{power}だけだった。")
+}
+
 /// An old power names its terms.
 fn offer_dispensation(w: &mut World, k: u16, at: SettleId, cause: EventId) -> usize {
     let pw = w.powers[k as usize].clone();
@@ -381,7 +394,7 @@ pub fn accept(w: &mut World, i: usize) -> Result<(), String> {
 pub fn terms_text(w: &World, i: usize) -> String {
     let Some(d) = w.player.dispensations.get(i) else { return String::new() };
     let name = w.powers.get(d.grantor as usize).map_or("それ".to_string(), |p| p.name.clone());
-    let what = if d.domain == 1 { "一度だけ、時の糸をほどくことを許そう" } else { "一度だけ、死の淵から一人を呼び戻すことを許そう" };
+    let what = if d.domain == 1 { format!("一度だけ、時の糸をほどくことを許そう。ほどけるのは、いまから{}日のうちのどこかまでだ。戻りたい日を思い浮かべて、わたしを呼べ", crate::narrate::kanji(UNRAVEL_DAYS)) } else { "一度だけ、死の淵から一人を呼び戻すことを許そう".to_string() };
     let price = match d.price {
         0 => format!("代わりに、おまえの器を{}ぶん貰う。わたしも、昔ほど満ちてはいない", crate::mana::units_text(d.amount)),
         1 => format!("代わりに、おまえは{}年、{}のわたしの祠に仕える。あそこには、もう守る者がいない", crate::narrate::kanji(d.amount), w.powers.get(d.grantor as usize).map_or("この地".to_string(), |p| crate::narrate::sname(w, p.seat))),

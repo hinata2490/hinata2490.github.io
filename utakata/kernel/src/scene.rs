@@ -559,6 +559,7 @@ pub fn kind_key(k: EventKind) -> &'static str {
         Elven => "elven",
         Mislaid => "mislaid",
         Rebuilt => "rebuilt",
+        Unravelled => "unravelled",
     }
 }
 

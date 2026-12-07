@@ -17,6 +17,9 @@ fn hail_falls_in_one_part_of_the_day_and_fields_say_when_they_recover() {
     utakata_kernel::economy::weather_shows(&mut w, s);
     assert!(w.log.events.iter().rev().take(50).any(|e| e.kind == EventKind::Hail && e.place == s && e.day == w.day));
     let hs = presence::hail_slot(&w, s, w.day);
+    // the event itself is told at that slot (the day's news reads 朝/昼/夕方 from it)
+    let ev = w.log.events.iter().rev().find(|e| e.kind == EventKind::Hail && e.place == s).unwrap();
+    assert_eq!(ev.slot, hs);
     for slot in 0..4u8 {
         w.player.slot = slot;
         let sky = presence::sky(&w, s);

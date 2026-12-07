@@ -199,10 +199,14 @@ pub enum EventKind {
     Mislaid,
     /// A household whose house burned has a roof again (actor = head, b = household).
     Rebuilt,
+    /// The traveller unravelled the days back to an earlier one, by an old
+    /// power's leave (actor = the traveller, a = the day left behind, b = the
+    /// power). Logged in the course that goes on; no one else knows of it.
+    Unravelled,
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 84] = [
+    pub const ALL: [EventKind; 85] = [
         EventKind::Founder,
         EventKind::SettlementFounded,
         EventKind::Conceived,
@@ -287,6 +291,7 @@ impl EventKind {
         EventKind::Elven,
         EventKind::Mislaid,
         EventKind::Rebuilt,
+        EventKind::Unravelled,
     ];
 
     /// The kinds the travelling mage brought (they need the player to act).

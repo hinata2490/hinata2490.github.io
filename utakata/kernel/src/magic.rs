@@ -1582,7 +1582,8 @@ pub struct Cast {
 
 /// Whether a held dispensation lets this working through (and which).
 fn dispensation_for(w: &World, c: &Comp, domain: u8) -> Option<usize> {
-    w.player.dispensations.iter().position(|d| d.state == 1 && d.domain == domain && (d.quantity == 255 || d.quantity == c.quantity) && (d.op == 255 || d.op == c.op) && c.scope <= d.scope && (d.until == 0 || d.until >= w.day) && d.uses > 0)
+    // leave to unravel time is used by unravelling (`api` unravel), not by a working
+    w.player.dispensations.iter().position(|d| d.state == 1 && d.domain == domain && d.domain != DOM_TIME && (d.quantity == 255 || d.quantity == c.quantity) && (d.op == 255 || d.op == c.op) && c.scope <= d.scope && (d.until == 0 || d.until >= w.day) && d.uses > 0)
 }
 
 /// The true cause, checked in the order the world checks it.
@@ -1812,7 +1813,7 @@ fn attempt(w: &mut World, c: &Comp, a: &Args, outcome: Outcome, how: &How, spill
     id
 }
 
-fn spend_dispensation(w: &mut World, i: usize, deed: EventId) {
+pub fn spend_dispensation(w: &mut World, i: usize, deed: EventId) {
     let d = &mut w.player.dispensations[i];
     d.uses = d.uses.saturating_sub(1);
     if d.uses == 0 {
@@ -1822,6 +1823,21 @@ fn spend_dispensation(w: &mut World, i: usize, deed: EventId) {
     if price == 0 {
         w.player.mana_max = (w.player.mana_max - amount).max(1000);
         w.player.mana = w.player.mana.min(w.player.mana_max * 2);
+    }
+    if price == 2 {
+        // one thing remembered is taken; the power chooses which
+        let mut rng = Rng::keyed(w.seed, i as u64, w.day as i64, P::MEMORY_PRICE);
+        let p = &mut w.player;
+        if !p.insights.is_empty() {
+            let k = rng.below(p.insights.len() as u32) as usize;
+            p.insights.remove(k);
+        } else if !p.grimoire.is_empty() {
+            let k = rng.below(p.grimoire.len() as u32) as usize;
+            p.grimoire.remove(k);
+        } else if !p.notebook.is_empty() {
+            let k = rng.below(p.notebook.len() as u32) as usize;
+            p.notebook.remove(k);
+        }
     }
     let ev = w.ev(EventKind::Pact, w.player.loc).actor(PLAYER).a(i as i32).b(state as i32).sig(1).reason(Reason::Magic).cause(deed);
     w.commit(ev);
@@ -2083,7 +2099,13 @@ fn set_weather(w: &mut World, s: SettleId, to: Weather, deed: EventId) {
     };
     match kind {
         Some(k) if old != to => {
-            let ev = w.ev(k, s).sig(3).reason(Reason::Magic).cause(deed);
+            let mut ev = w.ev(k, s).sig(3).reason(Reason::Magic).cause(deed);
+            // brought on by a working: it comes when the working was done
+            if let Some(d) = w.log.get(deed) {
+                if d.slot <= 3 {
+                    ev.slot = d.slot;
+                }
+            }
             let id = w.commit(ev);
             w.sm(s).weather_event = id;
         }
