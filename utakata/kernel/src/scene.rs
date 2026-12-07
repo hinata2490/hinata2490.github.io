@@ -118,6 +118,50 @@ pub struct Scene {
     pub people: Vec<Seen>,
     /// today + ongoing + recent + heard + upcoming.
     pub notable_count: usize,
+    /// The hour as the traveller lives it (morning, midday, evening, night).
+    pub slot: &'static str,
+    /// This year's sky, once it has shown itself ("drought", "long_rain", ... or "normal").
+    pub weather: &'static str,
+    /// The village-scale trouble here today, if any.
+    pub trouble: Option<TroubleView>,
+    /// People here who remember the traveller, and how.
+    pub about_you: Vec<Remembers>,
+    /// The remembrance day kept here today, if any.
+    pub remembrance: Option<String>,
+    /// People here with something to say to the traveller (and the scene).
+    pub approach: Vec<Approach>,
+    /// The land's mana and the traveller's own, as felt.
+    pub land: &'static str,
+    #[serde(rename = "self")]
+    pub self_: &'static str,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TroubleView {
+    pub kind: &'static str,
+    pub word: &'static str,
+    pub since: Day,
+    pub event: u32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Remembers {
+    pub person: u32,
+    pub name: String,
+    /// The name they knew the traveller by (or null if never told).
+    pub knew_as: Option<String>,
+    pub years: i32,
+    pub regard: i8,
+    pub awe: u8,
+    pub fear: u8,
+    pub saw: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Approach {
+    pub person: u32,
+    pub name: String,
+    pub scene: &'static str,
 }
 
 /// A piece of news as it reaches a listener.
@@ -865,6 +909,34 @@ pub fn scene(w: &World, s: SettleId) -> Scene {
         upcoming,
         people,
         notable_count,
+        slot: crate::mage::slot_key(w.player.slot),
+        weather: weather_key(w, s),
+        trouble: if s == w.player.loc { crate::mage::trouble(w, s).map(|t| TroubleView { kind: crate::mage::trouble_key(t.kind), word: crate::mage::trouble_word(t.kind), since: t.since, event: t.event.0 }) } else { None },
+        about_you: st.residents.iter().filter_map(|&r| {
+            let m = w.p(r).memo.as_deref()?;
+            Some(Remembers { person: r.0, name: n::full_name(w, r), knew_as: if m.named { Some(crate::mage::persona_name(w, m.persona)) } else { None }, years: (now - m.last) / DAYS_PER_YEAR, regard: m.regard, awe: m.awe, fear: m.fear, saw: m.saw.len() })
+        }).take(30).collect(),
+        remembrance: crate::mage::feast_today(w, s).map(|f| crate::mage::feast_name(w, s, &f)),
+        approach: if s == w.player.loc && w.player.travelling.is_none() { crate::talk::approaches(w).into_iter().map(|(p, sc)| Approach { person: p.0, name: n::full_name(w, p), scene: sc }).collect() } else { Vec::new() },
+        land: crate::magic::land_words(w, s),
+        self_: crate::magic::self_words(w),
+    }
+}
+
+fn weather_key(w: &World, s: SettleId) -> &'static str {
+    let st = w.s(s);
+    let shown = w.log.get(st.weather_event).map_or(false, |e| year_of(e.day) == year_of(w.day));
+    if !shown {
+        return "normal";
+    }
+    match st.weather {
+        Weather::Drought => "drought",
+        Weather::LongRain => "long_rain",
+        Weather::Flood => "flood",
+        Weather::Blight => "blight",
+        Weather::Frost => "frost",
+        Weather::Hail => "hail",
+        _ => "normal",
     }
 }
 
