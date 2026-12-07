@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>うたかた</title>
+<link rel="stylesheet" href="play.css">
+</head>
+<body>
+
+<!-- その土地の絵。背景画（art/bg/…）か、なければコードで描いた仮の風景。上に動く重ね絵。 -->
+<div id="stage" aria-hidden="true">
+  <div id="pic"></div>
+  <div id="grade"></div>
+  <canvas id="fx"></canvas>
+</div>
+
+<!-- 見えている人々。絵の地面の上に立っている。 -->
+<div id="figures" aria-label="見えている人々"></div>
+
+<!-- 読むところ -->
+<main id="page" hidden>
+  <header id="where">
+    <p id="realm"></p>
+    <h1 id="place"></h1>
+    <p id="when"></p>
+  </header>
+  <div id="read" aria-live="polite"></div>
+  <footer id="hands">
+    <p id="sense"></p>
+    <nav id="verbs" aria-label="すること"></nav>
+  </footer>
+</main>
+
+<!-- 術を編むところ -->
+<section id="loom" hidden aria-label="術を編む">
+  <div id="loom-veil"></div>
+  <div id="loom-body">
+    <button type="button" class="close" id="loom-close">閉じる</button>
+    <canvas id="sigil" width="320" height="320"></canvas>
+    <div id="stanza"></div>
+    <div id="origin"></div>
+    <div id="foresight"></div>
+    <div id="release-row"><button type="button" id="release"><span>放つ</span></button></div>
+    <div id="loom-foot"></div>
+  </div>
+  <aside id="spines" aria-label="覚えている術"></aside>
+  <div id="fan" hidden></div>
+</section>
+
+<!-- 覚え書き・地図・時を過ごす などを広げる紙 -->
+<section id="sheet" hidden>
+  <div id="sheet-back"></div>
+  <div id="sheet-body"></div>
+</section>
+
+<!-- はじまり、時の移ろい、道中 -->
+<div id="veil">
+  <div id="veil-inner"></div>
+</div>
+
+<aside id="dev" hidden></aside>
+
+<script src="play.js"></script>
+</body>
+</html>
