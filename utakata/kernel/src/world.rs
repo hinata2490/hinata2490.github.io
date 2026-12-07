@@ -58,6 +58,10 @@ pub struct World {
     /// Living residents by life-tick phase (`id % 6`), ascending ids.
     pub phase: Vec<Vec<PersonId>>,
     pub player: Player,
+    #[serde(default)]
+    pub laws: Laws,
+    #[serde(default)]
+    pub substances: Vec<Substance>,
     #[serde(skip)]
     pub tally: Tally,
 }

@@ -64,6 +64,10 @@
 //! | Confided               | PLAYER     | the one told | -            | persona           | -                  |
 //! | Credit                 | claimant   | -            | -            | deed event id     | 1 took it, 0 gave it to the traveller |
 //! | Sojourn                | PLAYER     | -            | -            | persona           | from settlement / -1 |
+//! | Attempt                | PLAYER     | aimed at     | -            | packed composition | outcome class (`magic::Outcome`) |
+//! | Experiment             | PLAYER     | touched      | -            | study topic       | what happened (`magic::MISHAPS`) |
+//! | Matter                 | handler    | -            | -            | substance         | step (`magic::MatterStep`) |
+//! | Pact                   | PLAYER     | -            | -            | dispensation      | state (0 offered 1 held 2 spent 3 broken) |
 //!
 //! \*\*\* Deed `b`: persona << 16 | lives changed << 2 | death averted << 1 | done openly.
 //!
@@ -155,10 +159,14 @@ pub enum EventKind {
     Confided,
     Credit,
     Sojourn,
+    Attempt,
+    Experiment,
+    Matter,
+    Pact,
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 64] = [
+    pub const ALL: [EventKind; 68] = [
         EventKind::Founder,
         EventKind::SettlementFounded,
         EventKind::Conceived,
@@ -223,10 +231,14 @@ impl EventKind {
         EventKind::Confided,
         EventKind::Credit,
         EventKind::Sojourn,
+        EventKind::Attempt,
+        EventKind::Experiment,
+        EventKind::Matter,
+        EventKind::Pact,
     ];
 
     /// The kinds the travelling mage brought (they need the player to act).
-    pub const MAGE: [EventKind; 9] = [
+    pub const MAGE: [EventKind; 13] = [
         EventKind::Deed,
         EventKind::Recognized,
         EventKind::Remembrance,
@@ -236,6 +248,10 @@ impl EventKind {
         EventKind::Confided,
         EventKind::Credit,
         EventKind::Sojourn,
+        EventKind::Attempt,
+        EventKind::Experiment,
+        EventKind::Matter,
+        EventKind::Pact,
     ];
 
     /// The kinds M1b added (ties, carriers, the fever, famine).

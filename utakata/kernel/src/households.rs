@@ -82,7 +82,7 @@ pub fn create_person(w: &mut World, np: NewPerson, h: HouseId) -> PersonId {
 pub fn new_household(w: &mut World, settle: SettleId, head: PersonId, house: u16) -> HouseId {
     let id = HouseId::from_ix(w.households.len());
     let day = w.day;
-    w.households.push(Household { id, settle, head, members: Vec::new(), house, wealth: 0, plots: 0, craft: None, founded: day, dissolved: None, tales: Vec::new() });
+    w.households.push(Household { id, settle, head, members: Vec::new(), house, wealth: 0, plots: 0, craft: None, founded: day, dissolved: None, tales: Vec::new(), goods: Vec::new() });
     insert_sorted(&mut w.sm(settle).households, id);
     id
 }

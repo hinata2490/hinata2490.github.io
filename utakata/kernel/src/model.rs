@@ -540,6 +540,8 @@ pub struct Comp {
     pub quantity: u8,
     pub scope: u8,
     pub duration: u8,
+    /// 1 faint, 2 firm, 3 overwhelming.
+    pub power: u8,
     pub share: u8,
 }
 
@@ -563,6 +565,119 @@ pub struct Insight {
     pub subject: u32,
     pub a: i32,
     pub b: i32,
+}
+
+/// A substance: a bundle of properties (each 0..=100, colour a hue code).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Substance {
+    /// What people call it ("" until someone names it). Natural ones carry their word.
+    pub name: String,
+    /// [density, hardness, lustre, colour, melting ease, corrosion resistance, workability, abundance]
+    pub props: [u8; 8],
+    /// The working that made it (NONE for what the world always had).
+    pub made: EventId,
+    pub place: SettleId,
+    /// Coin per unit once a merchant has priced it (0: not yet).
+    pub price: i32,
+    /// Whether smiths have found it takes the hammer (0 untried, 1 yes, 2 no).
+    pub worked: u8,
+    /// Steps of its life so far (`magic::MatterStep` codes done, a bit each).
+    pub steps: u16,
+}
+
+/// Goods a household holds of a substance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holding {
+    pub sub: u16,
+    pub qty: i32,
+}
+
+/// The parameters of the laws of magic. The world holds the true ones (with
+/// local overrides); the mage holds a theory of them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LawParams {
+    /// Base cost per quantity (`magic::Q*`).
+    pub base: Vec<u16>,
+    /// Multipliers by scope, by duration, by power.
+    pub scope: [u16; 5],
+    pub dur: [u16; 5],
+    pub power: [u16; 3],
+    /// Permille of cost by operation.
+    pub op: [u16; 6],
+    /// Percent of cost by season (spring, summer, autumn, winter).
+    pub season: [u16; 4],
+    /// Bit per quantity: whether mana takes hold of it.
+    pub grip: u32,
+    /// Permille of the caster's most that comes back each day.
+    pub regen_self: u16,
+    /// Permille of the land's own level that comes back each day.
+    pub regen_land: u16,
+    /// Permille of the land's mana one working may draw.
+    pub draw: u16,
+}
+
+/// The true laws: one table for the world, and local overrides (some lasting,
+/// some lent by a power for a while).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Laws {
+    pub global: LawParams,
+    pub local: Vec<LocalLaw>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalLaw {
+    pub place: SettleId,
+    pub params: LawParams,
+    /// 0: for good.
+    pub until: Day,
+}
+
+/// A power's permission to go beyond mortal craft in its domain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dispensation {
+    /// Opaque id of the power (none are built yet).
+    pub grantor: u32,
+    /// The domain it holds (`magic::DOMAINS`).
+    pub domain: u8,
+    /// The quantity and operation it permits (255: any).
+    pub quantity: u8,
+    pub op: u8,
+    /// The widest scope it covers.
+    pub scope: u8,
+    pub until: Day,
+    pub uses: u8,
+    /// The price: what is taken (`magic::PRICES`) and how much.
+    pub price: u8,
+    pub amount: i32,
+    /// The terms, as a key for text written later.
+    pub terms: String,
+    /// 0 offered, 1 held, 2 spent, 3 broken.
+    pub state: u8,
+}
+
+/// One dated line in the mage's notebook: what was tried, with what, and
+/// what was seen. Never a conclusion. `truth` is omniscient only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Observation {
+    pub day: Day,
+    pub place: SettleId,
+    /// 0 a working, 1 days of study, 2 an experiment during study, 3 a folk working taken apart.
+    pub kind: u8,
+    pub comp: Comp,
+    pub target: PersonId,
+    /// What the mage expected: 0 it would hold, 1 unsure; expected cost.
+    pub expected: u8,
+    pub expected_cost: i32,
+    /// Outcome class (`magic::Outcome`), mana that left the caster, and the land.
+    pub outcome: u8,
+    pub drawn: i32,
+    pub land_drawn: i32,
+    pub event: EventId,
+    /// Study topic or experiment mishap, when kind is 1 or 2.
+    pub topic: u8,
+    pub days: u16,
+    /// Omniscient: the true cause (`magic::Cause`). Never shown to the player.
+    pub truth: u8,
 }
 
 /// One stay of the player in a settlement (`to == 0` while it lasts).
@@ -622,6 +737,9 @@ pub struct Household {
     /// Deeds of the travelling mage done for this house: a family story (event ids).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tales: Vec<EventId>,
+    /// Substances held (beyond the coin of `wealth`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub goods: Vec<Holding>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -735,6 +853,14 @@ pub struct Settlement {
     /// Remembrance days kept here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub feasts: Vec<Feast>,
+    /// Mana in the land, and its own level when rested.
+    #[serde(default)]
+    pub mana: i32,
+    #[serde(default)]
+    pub mana_base: i32,
+    /// No hard winter takes hold here before this day.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub mild_until: Day,
     /// No house here catches fire before this day (a working's ward).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ward_until: Day,
@@ -800,9 +926,23 @@ pub struct Player {
     /// What workings of knowing have shown (newest last, at most 40).
     #[serde(default)]
     pub insights: Vec<Insight>,
-    /// The player is spent and can do no costly working before this day.
+    /// Mana in the caster, and the most they hold at rest.
     #[serde(default)]
-    pub rest_until: Day,
+    pub mana: i32,
+    #[serde(default)]
+    pub mana_max: i32,
+    /// What the mage believes the laws to be (previews are computed from this).
+    #[serde(default)]
+    pub theory: LawParams,
+    /// Places where the mage has found the land behaving otherwise, with what they believe of it.
+    #[serde(default)]
+    pub theory_local: Vec<(SettleId, LawParams)>,
+    /// The research notebook: dated observations only.
+    #[serde(default)]
+    pub notebook: Vec<Observation>,
+    /// Permissions from powers that hold a law.
+    #[serde(default)]
+    pub dispensations: Vec<Dispensation>,
     /// Where the player has stayed, oldest first.
     #[serde(default)]
     pub stays: Vec<Stay>,
@@ -822,7 +962,7 @@ pub struct Player {
 impl Player {
     /// Standing in `loc` from `day`, as nobody in particular.
     pub fn at(loc: SettleId, day: Day) -> Player {
-        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, grasp: Grasp::default(), grimoire: Vec::new(), insights: Vec::new(), rest_until: 0, stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new() }
+        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, grasp: Grasp::default(), grimoire: Vec::new(), insights: Vec::new(), mana: 0, mana_max: 0, theory: LawParams::default(), theory_local: Vec::new(), notebook: Vec::new(), dispensations: Vec::new(), stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new() }
     }
 }
 

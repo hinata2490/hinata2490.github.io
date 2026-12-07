@@ -48,6 +48,8 @@ pub fn generate_with(seed: u64, preroll_years: i32) -> World {
         queue: BTreeMap::new(),
         phase: vec![Vec::new(); 6],
         player: Player::at(SettleId(0), 0),
+        laws: Laws::default(),
+        substances: Vec::new(),
         tally: Default::default(),
     };
     lay_out(&mut w);
@@ -109,6 +111,9 @@ fn blank_settlement(id: SettleId, name: String, kind: SettleKind, x: i32, y: i32
         feasts: Vec::new(),
         fire_event: EventId::NONE,
         ward_until: 0,
+        mild_until: 0,
+        mana: 0,
+        mana_base: 0,
         held_weather: None,
     }
 }
