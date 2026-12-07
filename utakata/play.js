@@ -55,11 +55,6 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const SLOT_WORD = { morning: '朝', midday: '昼', evening: '夕暮れ', night: '夜更け' };
 const SLOT_TIME = { morning: 'dawn', midday: 'day', evening: 'dusk', night: 'night' };
 const SEASON_KEY = { 春: 'spring', 夏: 'summer', 秋: 'autumn', 冬: 'winter' };
-// 絵の季節は、カーネルの月（summary.month, 1..12）から。カーネルの空の描写（scene.rs の sky_line）と揃える：
-// 七月（穂の月）はまだ入道雲の下で穂が色づくころ、八月（刈り入れの月）は金色の畑、九月から木々が色づく。
-// ripe: 0 青い畑 / 1 色づきはじめ / 2 金色
-const MONTH_LOOK = { 1: ['spring', 0], 2: ['spring', 0], 3: ['spring', 0], 4: ['summer', 0], 5: ['summer', 0], 6: ['summer', 0], 7: ['summer', 1], 8: ['summer', 2], 9: ['autumn', 0], 10: ['autumn', 0], 11: ['winter', 0], 12: ['winter', 0] };
-const lookOf = (month) => MONTH_LOOK[month] || ['summer', 0];
 const KIND_WORD = { town: '町', village: '村', hamlet: '里' };
 /** 「穂の月二日、」のような書き出しを落とす（日付は見出しにある）。 */
 const undate = (t) => String(t || '').replace(/^(灯暦[^、]*年\s*)?[^、。]{1,8}の月[^、。]{1,5}日、/, '');
@@ -125,8 +120,6 @@ const G = {
   shot: 'approach', arriving: true, focus: false, castShot: null,
   talking: false,
   autoTalked: {},
-  marks: {},        // 土地ごとの、あなたの術が絵に残したもの（焼けた家）。日誌から決まる
-  fresh: 0,         // この一年に墓地に入った人の数（graveyard より）
   labels: {},       // 人の呼び名（農婦のトミンカ）。scene.people に出ない人のぶん   // この滞在で、向こうから来た人
   busy: false,
   dev: /[?&]dev\b/.test(location.search),
@@ -141,7 +134,7 @@ function writeSave() {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       v: 1, seed: G.seed, digest: G.digest, journal: G.journal, hash: G.hash,
       day: G.sum ? G.sum.day : null, date: G.sum ? G.sum.date : null,
-      deeds: G.deeds, met: G.met, seen: G.seen, marks: G.marks,
+      deeds: G.deeds, met: G.met, seen: G.seen, attempt: G.attempt || null,
     }));
     G.canSave = true;
   } catch (e) { G.canSave = false; }
@@ -167,10 +160,9 @@ async function refresh(opts) {
     if (G.labels[id] || (G.scene.people || []).some((p) => p.id === id)) continue;
     try { G.labels[id] = (await ask({ cmd: 'person', id })).label; } catch (e) { /* 呼び名がなくても名で呼ぶ */ }
   }
-  try {
-    const gy = await ask({ cmd: 'graveyard', limit: 12 });
-    G.fresh = (gy.graves || []).filter((x) => x.died_year >= G.sum.year - 1).length;
-  } catch (e) { G.fresh = 0; }
+  try { G.courts = (await ask({ cmd: 'court' })).courts || []; } catch (e) { G.courts = []; }
+  // 夜更けに刃物を持って来た者があった（カーネルの出来事の文から。跡をたどれるのはそのあと）
+  for (const x of [...(G.scene.today || []), ...(G.scene.recent || [])]) if (x.kind === 'court' && /刃物/.test(x.text)) G.attempt = G.attempt || { day: x.day };
   if (!G.grimoire || (opts && opts.grimoire)) G.grimoire = (await ask({ cmd: 'grimoire' })).grimoire;
 }
 
@@ -214,32 +206,37 @@ function artSetFor(sp) {
 /** いまの世界の状態から、見たい一枚の条件を決める。 */
 function wantPicture() {
   const sc = G.scene, sp = spot(here());
-  const [season, ripe] = lookOf(G.sum.month);
-  let time = SLOT_TIME[sc.slot] || 'day';
+  // すべてカーネルの欄から：季節は scene.season、空は sky_state、畑は fields、跡は marks
+  const sky = sc.sky_state || {};
+  const kseason = SEASON_KEY[sc.season] || 'summer';
+  const season = sky.snow_lying ? 'winter' : kseason === 'winter' ? 'late' : kseason;
+  const fields = sc.fields || {};
+  let time = SLOT_TIME[sc.slot_key || sc.slot] || 'day';
   let shot = G.castShot || G.shot;
   if (G.talking) shot = 'threshold';
-  if (shot === 'street' && time === 'night' && !G.talking) shot = 'street';
-  const sky = sc.sky || '';
-  const hailNow = sc.weather === 'hail' && sc.trouble && sc.trouble.kind === 'hail';
-  let weather = 'clear';
-  if (season === 'winter') weather = 'snow';
-  if (sc.weather === 'long_rain' || sc.weather === 'flood' || /雨が(降|しと|続)|長雨|小雨|霧雨/.test(sky)) weather = 'rain';
-  if (hailNow) weather = 'hail';
-  const falling = weather === 'rain' ? 'rain'
-    : (season === 'winter' && /雪が(舞|降|ちらつ)|吹雪|粉雪/.test(sky)) ? 'snow' : null;
+  const falling = ['rain', 'snow', 'hail'].includes(sky.falling) ? sky.falling : null;
+  const weather = falling === 'rain' ? 'rain' : falling === 'hail' ? 'hail' : season === 'winter' ? 'snow' : 'clear';
+  // いま傷んでいる畑：その年に打たれ（fields.struck_by）、まだ立ち直っていない（scene.trouble）
+  const damage = fields.struck_by && sc.trouble ? fields.struck_by : null;
+  const marks = sc.marks || [];
   return {
-    set: artSetFor(sp), shot, season, ripe, time, weather, falling,
-    trouble: sc.trouble ? sc.trouble.kind : null, marks: G.marks[here()] || {},
-    graves: G.fresh || 0, month: G.sum.month,
+    set: artSetFor(sp), shot, season, time, weather, falling,
+    overcast: sky.cloud === 'overcast', wind: sky.wind || 'calm',
+    fieldState: fields.state || 'growing', damage, plots: fields.plots || 0,
+    burnt: marks.filter((m) => m.kind === 'burnt_house').map((m) => m.who),
+    rebuilt: marks.filter((m) => m.kind === 'rebuilt_house').map((m) => m.who),
+    flood: marks.some((m) => m.kind === 'flood_line'),
+    graves: marks.filter((m) => m.kind === 'grave').length,
     terrain: sp ? sp.terrain : 'mountain', kind: sp ? sp.kind : 'village', culture: sp ? sp.culture : 0,
     households: sp ? sp.households : 60, seed: here() * 7919 + 17,
-    fireflies: G.sum.month === 6 && (time === 'dusk' || time === 'night') && weather !== 'rain',
-    smoke: (time === 'dawn' || time === 'dusk' || season === 'winter') && weather !== 'rain',
+    fireflies: G.sum.month === 6 && (time === 'dusk' || time === 'night') && !falling,
+    smoke: (time === 'dawn' || time === 'dusk' || season === 'winter' || season === 'late') && falling !== 'rain',
   };
 }
 
 /** 一覧にある絵のうち、いちばん近い一枚。無ければ null（コードで仮の風景を描く）。 */
-function pickArt(w) {
+function pickArt(w0) {
+  const w = Object.assign({}, w0, { season: w0.season === 'late' ? 'winter' : w0.season });
   const list = ART[w.set] || [];
   if (!list.length) return null;
   const parsed = list.map((name) => {
@@ -307,6 +304,7 @@ const Painter = (() => {
     spring: { field: ['#93b05a', '#a9c46c', '#7f9c4c'], meadow: '#7f9a4e', forest: '#3f5c3e', far: '#5c7a6a', deciduous: '#6f8f4a', bloom: '#efe2e4', rock: '#8a8a86', snow: 0.15 },
     summer: { field: ['#8fa650', '#a1b35c', '#7f9a48'], meadow: '#6e8742', forest: '#344d34', far: '#55705f', deciduous: '#4d6a39', bloom: null, rock: '#8f8a80', snow: 0.05 },
     autumn: { field: ['#c8a362', '#b98d4e', '#d4b277'], meadow: '#8f8a4c', forest: '#3e4a34', far: '#6b6f5c', deciduous: '#b8742f', bloom: null, rock: '#8d8478', snow: 0.12 },
+    late: { field: ['#8a7a5e', '#7d6f56', '#938466'], meadow: '#7a7656', forest: '#33403a', far: '#6a6f6c', deciduous: '#6a6058', bloom: null, rock: '#86827c', snow: 0.3 },
     winter: { field: ['#e8ebee', '#dde2e8', '#f1f2f1'], meadow: '#dfe4e9', forest: '#2e3a3a', far: '#7b8796', deciduous: '#6a6058', bloom: null, rock: '#7d8088', snow: 1 },
   };
 
@@ -317,8 +315,8 @@ const Painter = (() => {
     const rr = rng(P.seed);                      // 場所そのもの（山の形・村の位置）は場面が違っても同じ
     const SK = Object.assign({}, SKY[P.time]);
     const LD = LAND[P.season];
-    const overcast = P.weather === 'rain' || (P.weather === 'snow' && P.time !== 'night' && P.season === 'winter' && P.overcast);
-    if (P.weather === 'rain') {
+    const overcast = P.weather === 'rain' || P.overcast;
+    if (overcast) {
       SK.top = mix(SK.top, '#5b636e', 0.7); SK.mid = mix(SK.mid, '#8d949b', 0.7); SK.low = mix(SK.low, '#aab0b1', 0.7);
       SK.sun = mix(SK.sun, '#c8ccd0', 0.8); SK.ambK = Math.max(SK.ambK, 0.2); SK.amb = mix(SK.amb, '#7d858c', 0.6);
     }
@@ -484,7 +482,7 @@ const Painter = (() => {
         g.beginPath(); for (let i = 0; i <= 30; i++) { const x = -0.1 + (i / 30) * (A + 0.2); i ? g.lineTo(x, y1 + wob(x)) : g.moveTo(x, y1 + wob(x)); } g.stroke();
         const stroke = P.season === 'winter' ? [mix(col, '#c4cfdc', 0.4), mix(col, '#ffffff', 0.4)] : [mul(col, 0.88), mix(col, SK.rim, 0.15), mul(col, 1.08)];
         brush(g, band, stroke, (180 + b * 30) * A * (P.shot === 'field' ? 1.6 : 1), 0.002 + b * 0.0004, 0.006 + b * 0.0014, r, P.season === 'winter' ? 0 : Math.PI / 2, y0 - 0.01, y1 + 0.02, 0.55);
-        if (P.weather === 'hail') { // 打ち倒された麦、溜まった雹
+        if (P.damage === 'hail') { // 打ち倒された麦、溜まった雹
           brush(g, band, [mul(col, 0.62)], 70 * A, 0.004, 0.02, r, 0.15, y0, y1, 0.6);
           g.fillStyle = css('#f1f3f5', 0.85);
           g.globalAlpha = 0.55; for (let i = 0; i < 26 * A; i++) { const x = r() * A, y = r.r(y1 - (y1 - y0) * 0.35, y1); g.beginPath(); g.ellipse(x, y, 0.004 + r() * 0.006, 0.0012, 0, 0, Math.PI * 2); g.fill(); } g.globalAlpha = 1;
@@ -529,12 +527,15 @@ const Painter = (() => {
   /** 畑の色：月の熟れ具合と、カーネルの scene.trouble（干ばつ・胴枯れ・霜・洪水）。 */
   function fieldColour(P, LD, b) {
     let c = LD.field[b % 3];
-    const gold = ['#cdae5e', '#d8bc6c', '#c2a050'][b % 3];
-    if (P.ripe) c = mix(c, gold, P.ripe === 1 ? 0.55 : 0.92);
-    if (P.trouble === 'drought') c = mix(c, '#b8a27c', 0.6);
-    if (P.trouble === 'blight') c = mix(c, '#7c6a40', 0.55);
-    if (P.trouble === 'frost') c = mix(c, '#c9cdc8', 0.45);
-    if (P.trouble === 'flood') c = mix(c, '#7b8a92', b % 2 ? 0.7 : 0.35);
+    const green = ['#8fa650', '#a1b35c', '#7f9a48'][b % 3], gold = ['#cdae5e', '#d8bc6c', '#c2a050'][b % 3];
+    const earth = ['#7d6a52', '#8a765c', '#725f49'][b % 3], stubble = ['#cdbb8c', '#c4b083', '#d6c597'][b % 3];
+    if (P.season !== 'winter') {
+      c = { sown: mix(earth, green, 0.25), growing: green, ripening: mix(green, gold, 0.6), ripe: gold, cut: stubble, fallow: mix(earth, LD.meadow, 0.35) }[P.fieldState] || c;
+    }
+    if (P.damage === 'drought') c = mix(c, '#b8a27c', 0.6);
+    if (P.damage === 'blight') c = mix(c, '#7c6a40', 0.55);
+    if (P.damage === 'frost') c = mix(c, '#c9cdc8', 0.45);
+    if (P.damage === 'flood' || P.damage === 'long_rain') c = mix(c, '#7b8a92', b % 2 ? 0.7 : 0.35);
     return c;
   }
 
@@ -572,7 +573,10 @@ const Painter = (() => {
   function house(g, P, C, x, yb, w, opts) {
     const { tone, LD, r, out, night } = C;
     const d = opts.depth;
-    const burnt = P.marks && P.marks.burnt && out.houses.length === (P.marks.burnt % 5) + 1;
+    const nth = out.houses.length;
+    const which = (ids) => (ids || []).some((h) => (h % 9) + 1 === nth);
+    const burnt = which(P.burnt);
+    const fresh = which(P.rebuilt);
     const lampFrom = out.lamps.length;
     if (burnt) {
       // 焼け落ちた一軒：黒い梁と崩れた壁だけ
@@ -586,7 +590,7 @@ const Painter = (() => {
     }
     const walls = ['#a49c8e', '#cfc4ae', '#bfae8a', '#d8d0bf', '#9c968c'];
     const roofs = P.season === 'winter' ? ['#e9edf1', '#dfe5eb'] : ['#4b5261', '#5d5048', '#41474f', '#6a564a'];
-    const wall = tone(walls[opts.k % walls.length], d), roof = tone(roofs[opts.k % roofs.length], d);
+    const wall = tone(fresh ? '#d9c29a' : walls[opts.k % walls.length], d), roof = tone(fresh ? '#8a6a48' : roofs[opts.k % roofs.length], d);
     const timber = tone('#5a4636', d);
     const hW = w * (opts.two ? 0.95 : 0.7);
     const gable = opts.k % 3 !== 0;
@@ -637,6 +641,7 @@ const Painter = (() => {
       if (r() < 0.75) out.lamps.push({ x: wx, y: wy, w: w * 0.12, h: w * 0.14, s: w * 0.9 });
     }
     g.fillStyle = css(mul(timber, 0.8)); g.fillRect(x + w * 0.12, yb - w * 0.32, w * 0.14, w * 0.32);
+    if (P.flood) { g.fillStyle = css(mul(wall, 0.7), 0.55); g.fillRect(x - w / 2, yb - hW * 0.28, w, Math.max(w * 0.025, 0.0008)); }
     const lamps = []; for (let i = lampFrom; i < out.lamps.length; i++) lamps.push(i);
     out.houses.push({ x, y: yb, top: yb - hW - rh, w, lamps });
   }
@@ -807,7 +812,7 @@ const Painter = (() => {
         g.beginPath(); g.moveTo(x - ww / 2, y); g.lineTo(x - ww / 2, y - hh + ww * 0.3); g.quadraticCurveTo(x, y - hh - ww * 0.2, x + ww / 2, y - hh + ww * 0.3); g.lineTo(x + ww / 2, y); g.closePath(); g.fill();
         g.fillStyle = css(mul(st, 0.6)); g.fillRect(x + ww / 2, y - hh + ww * 0.3, ww * 0.12, hh - ww * 0.3);
       }
-      // この一、二年に葬られた人の数だけ、新しい土饅頭（カーネルの graveyard から）
+      // この一年に葬られた人の数だけ、新しい土饅頭（カーネルの scene.marks の grave）
       const earth = tone('#6b5a45', 0.05);
       for (let i = 0; i < Math.min(P.graves || 0, 8); i++) {
         const x = A * (0.18 + i * 0.045), y = 0.9 + (i % 2) * 0.03;
@@ -845,12 +850,12 @@ async function showPicture(opts) {
   const W = Math.round(window.innerWidth * (window.devicePixelRatio || 1));
   const H = Math.round(window.innerHeight * (window.devicePixelRatio || 1));
   const art = pickArt(want);
-  const key = JSON.stringify([want.set, want.shot, want.season, want.ripe, want.time, want.weather, want.trouble, want.marks, want.graves, want.terrain, want.seed, art && art.name, W, H]);
+  const key = JSON.stringify([want.set, want.shot, want.season, want.time, want.weather, want.overcast, want.fieldState, want.damage, want.burnt, want.rebuilt, want.flood, want.graves, want.terrain, want.seed, art && art.name, W, H]);
   Stage.want = want;
   document.documentElement.dataset.time = want.time;
   document.documentElement.dataset.season = want.season;
   $('#stage').classList.toggle('focus', !!G.talking);
-  if (key === Stage.key) return;
+  if (key === Stage.key) { if (G.scene && !(opts && opts.override)) renderFigures(); return; }
   Stage.key = key;
   let layer;
   if (art) {
@@ -963,9 +968,21 @@ const FX = {
       for (let i = 0; i < n; i++) {
         const L = 0.05 + rnd() * 0.08, sp = 1.6 + rnd() * 0.8;
         const y = ((rnd() + t * sp) % 1.2) - 0.1, x = ((rnd() * (A + 0.4) + 0.16 * t * sp) % (A + 0.4)) - 0.2;
-        g.moveTo(x, y); g.lineTo(x + 0.16 * L, y + L);
+        const sl = w.wind === 'strong' ? 0.4 : w.wind === 'breeze' ? 0.16 : 0.05;
+        g.moveTo(x, y); g.lineTo(x + sl * L, y + L);
       }
       g.stroke();
+    } else if (w.falling === 'hail') {
+      let sd = 31;
+      const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+      // 雹：重く、まっすぐ速く落ちる白い粒（雪のように漂わない）
+      g.strokeStyle = time === 'night' ? 'rgba(220,228,240,0.5)' : 'rgba(245,247,250,0.75)';
+      g.lineCap = 'round';
+      for (let j = 0; j < 60 * A; j++) {
+        const sp = 2.4 + rnd() * 1.2, yy = ((rnd() + t * sp) % 1.1) - 0.05, xx = rnd() * A, L = 0.003 + rnd() * 0.004;
+        g.lineWidth = 0.0026 + rnd() * 0.0016;
+        g.beginPath(); g.moveTo(xx, yy); g.lineTo(xx + L * 0.05, yy + L); g.stroke();
+      }
     } else if (w.falling === 'snow') {
       let sd = 23;
       const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
@@ -1117,32 +1134,66 @@ function sceneProse(sc, opts) {
 }
 
 /** 「あたりを見てまわる」：続いていること、近ごろのこと。 */
-function lookAround() {
+async function lookAround() {
   leaveTalk();
   const sc = G.scene;
   const kids = [h('p', { class: 'kicker', text: 'あたりを見てまわる' })];
-  const ongoing = (sc.ongoing || []).filter((x) => x.kind !== 'weather').slice(0, 5);
-  if (ongoing.length) kids.push(para(ongoing.map((x) => x.text).join('')));
-  const recent = (sc.recent || []).slice(0, 3);
-  if (recent.length) kids.push(para(recent.map((x) => x.text).join('')));
-  if ((sc.heard || []).length > 1) kids.push(para(sc.heard.slice(1, 3).map((x) => x.text).join(''), 'heard'));
-  if ((sc.upcoming || []).length) kids.push(para(sc.upcoming.slice(0, 2).map((x) => x.text).join(''), 'quiet'));
+  // 土地に残る跡（カーネルの scene.marks）
+  const mk = (sc.marks || []).filter((m) => m.kind !== 'grave').map((m) => m.text);
+  if (mk.length) kids.push(para(mk.slice(0, 3).join('')));
+  // 宮廷のことで、いま分かっていること（戸口に来ていないもの）
+  for (const c of G.courts || []) if (!envoys().some((e) => e.realm === c.realm)) for (const l of c.lines || []) kids.push(para(l, 'quiet'));
+  for (const x of (sc.ongoing || []).filter((x) => x.kind !== 'weather').slice(0, 3)) kids.push(para(x.text));
+  for (const x of (sc.recent || []).slice(0, 2)) kids.push(para(undate(x.text)));
+  if ((sc.heard || []).length > 1) for (const x of sc.heard.slice(1, 3)) kids.push(para(x.text, 'heard'));
+  for (const x of (sc.upcoming || []).slice(0, 2)) kids.push(para(x.text, 'quiet'));
+  // ここで術を使う人と、その人の知っている術（カーネルの mages）
+  try {
+    const m = await ask({ cmd: 'mages' });
+    const rows = (m.practitioners || []).slice(0, 6).map((x) => h('p', { class: 'craft' },
+      h('span', { class: 'craft-who', text: `${x.role}の${given(x.name)}` }),
+      h('span', { class: 'craft-age', text: `${kan(x.age)}歳${x.folk && x.folk !== '人' ? '・' + x.folk : ''}` }),
+      x.workings && x.workings.length ? h('span', { class: 'craft-knows', text: x.workings.join('、') }) : null));
+    if (rows.length) kids.push(h('p', { class: 'kicker', text: 'ここで術を使う人' }), ...rows);
+  } catch (e) { /* 術者がいなければ、それでよい */ }
   if (sc.year_line) kids.push(para(sc.year_line, 'quiet'));
   if (kids.length > 1) passage(kids);
 }
 
 // ── 見えている人々：絵の地面に立たせる
+/** 見えている人：向こうから来る人、宮廷の使い、名の知れた人、身内。居場所はカーネルの scene.whereabouts。 */
 function figurePeople() {
   const sc = G.scene;
+  const at = new Map((sc.whereabouts || []).map((x) => [x.id, x.at]));
   const seen = new Map();
+  for (const c of envoys()) seen.set('court:' + c.realm, c);
   for (const a of sc.approach || []) {
     const p = (sc.people || []).find((x) => x.id === a.person);
-    seen.set(a.person, { id: a.person, name: a.name, label: p ? p.label : (G.labels[a.person] || given(a.name)), line: p ? p.line : null, approach: a.scene });
+    seen.set(a.person, { id: a.person, name: a.name, label: labelFor(a.person, a.name), line: p ? p.line : null, approach: a.scene, at: 'near' });
+  }
+  for (const k of (G.sum.player.kin || [])) {
+    if (!k.alive || k.home !== here() || seen.has(k.id)) continue;
+    G.labels[k.id] = `${k.role}の${given(k.name)}`;
+    seen.set(k.id, { id: k.id, name: k.name, label: G.labels[k.id], line: null, at: at.get(k.id) || 'home', kin: true });
   }
   for (const p of sc.people || []) {
-    if (!seen.has(p.id)) seen.set(p.id, { id: p.id, name: p.name, label: p.label, line: p.line });
+    if (!seen.has(p.id)) seen.set(p.id, { id: p.id, name: p.name, label: p.label, line: p.line, at: at.get(p.id) || 'home' });
   }
-  return Array.from(seen.values()).slice(0, 7);
+  return Array.from(seen.values()).filter((p) => p.at !== 'away');
+}
+
+/** 戸口に立つ宮廷・組合の使い（カーネルの court。返事を待っているもの）。謁見は、宮廷のある町でだけ。 */
+function envoys() {
+  const out = [];
+  for (const c of G.courts || []) {
+    if (!c.answers || !c.answers.length || c.awaiting === 'none') continue;
+    const realm = (G.map.realms || []).find((r) => r.id === c.realm);
+    const away = c.awaiting === 'audience' && !(realm && realm.capital === here());
+    if (away) continue;
+    const label = c.awaiting === 'guild' ? '町の組合の使い' : c.awaiting === 'audience' ? `${c.name}の宮廷` : c.awaiting === 'summons' ? `${c.name}の使い` : `${c.name}の宮廷の使い`;
+    out.push({ court: c, realm: c.realm, label, line: null, approach: 'court', at: 'near' });
+  }
+  return out;
 }
 
 function renderFigures() {
@@ -1150,56 +1201,60 @@ function renderFigures() {
   const quiet = Stage.want && (Stage.want.shot === 'graveyard' || Stage.want.shot === 'shrine');
   if (quiet || G.talking || !G.scene || document.body.classList.contains('veiled')) { box.replaceChildren(); G.figKey = null; return; }
   const ppl = figurePeople();
-  const slot = G.scene.slot;
   const time = Stage.want ? Stage.want.time : 'day';
+  const dark = time === 'night' || time === 'dusk';
   const info = Stage.info || {};
   const houses = (info.houses || []).filter((o) => !o.burnt && o.x > 0.44 && o.x < 0.97 && o.y < 0.93);
-  // 間をあけて選ぶ（名が重ならないように）
-  const spread = (list, n, dx) => {
+  const spread = (list, n, dx, taken) => {
     const out = [];
     for (const o of list.slice().sort((a, b) => b.w - a.w)) {
       if (out.length >= n) break;
-      if (out.every((q) => Math.abs(q.x - o.x) > dx || Math.abs(q.y - o.y) > 0.07)) out.push(o);
+      if ([...out, ...taken].every((q) => Math.abs(q.x - o.x) > dx || Math.abs(q.y - o.y) > 0.07)) out.push(o);
     }
     return out;
   };
-  const place = [];  // { p, x, y, kind: 'out'|'door' }
-  // 昼：畑と道。夕暮れ：家々の前。夜：外にいるのは、あなたに用のある人だけ。ほかの人は灯のともる家の中
-  const fieldSlots = [[0.56, 0.71], [0.8, 0.69], [0.68, 0.79], [0.9, 0.8], [0.6, 0.88], [0.78, 0.9], [0.92, 0.66]];
-  const nearSlots = [[0.6, 0.84], [0.74, 0.88], [0.86, 0.83]];
-  if (slot === 'night') {
-    const out = ppl.filter((p) => p.approach), home = ppl.filter((p) => !p.approach);
-    out.forEach((p, i) => place.push({ p, x: nearSlots[i % 3][0], y: nearSlots[i % 3][1], kind: 'out' }));
-    const lit = spread(houses.filter((o) => o.lamps.some((k) => lampLit(k, 'night'))), home.length, 0.09);
-    home.forEach((p, i) => { const o = lit[i]; if (o) place.push({ p, x: o.x, y: o.top - 0.004, kind: 'door' }); });
-  } else if (slot === 'evening') {
-    const at = spread(houses, ppl.length, 0.1);
-    let k = 0;
-    ppl.forEach((p, i) => {
-      if (p.approach) { const [x, y] = nearSlots[i % 3]; place.push({ p, x, y, kind: 'out' }); return; }
-      const o = at[k++];
-      if (o) place.push({ p, x: o.x + o.w * 0.4, y: o.y + 0.03, kind: 'out' });
-      else { const [x, y] = [[0.62, 0.74], [0.84, 0.76], [0.72, 0.9], [0.92, 0.9]][(k++) % 4]; place.push({ p, x, y, kind: 'out' }); }
-    });
-  } else {
-    ppl.forEach((p, i) => { const [x, y] = fieldSlots[i % fieldSlots.length]; place.push({ p, x, y, kind: 'out' }); });
+  const SLOTS = {
+    near: [[0.6, 0.84], [0.76, 0.88], [0.88, 0.82]],
+    field: [[0.56, 0.71], [0.8, 0.69], [0.68, 0.77], [0.92, 0.74], [0.62, 0.64], [0.86, 0.63]],
+    edge: [[0.95, 0.6], [0.5, 0.63], [0.97, 0.7]],
+  };
+  const used = { near: 0, field: 0, edge: 0 };
+  const place = [];
+  const take = (kind) => { const l = SLOTS[kind]; const xy = l[used[kind]++ % l.length]; return { x: xy[0], y: xy[1] }; };
+  const group = (p) => p.at === 'near' ? 'near'
+    : ['field', 'pasture'].includes(p.at) ? 'field'
+    : ['forest', 'shore'].includes(p.at) ? 'edge'
+    : ['home', 'bed', 'lodging'].includes(p.at) ? 'door' : 'village';
+  const doors = [], village = [];
+  for (const p of ppl) {
+    const gk = group(p);
+    if (gk === 'door') doors.push(p);
+    else if (gk === 'village') village.push(p);
+    else if (place.length < 8) place.push({ p, ...take(gk), kind: 'out' });
   }
-  const key = JSON.stringify(place.map((q) => [q.p.id, q.x.toFixed(3), q.y.toFixed(3), q.kind, !!q.p.approach]));
+  const atEdge = spread(houses, village.length, 0.1, []);
+  village.forEach((p, i) => { const o = atEdge[i]; if (o) place.push({ p, x: o.x + o.w * 0.4, y: o.y + 0.03, kind: 'out' }); else place.push({ p, ...take('field'), kind: 'out' }); });
+  // 家の中の人：戸口から訪ねる。暗くなれば灯のともる家に
+  const homes = dark ? houses.filter((o) => o.lamps.some((k) => lampLit(k, time))) : houses;
+  const at = spread(homes, Math.min(doors.length, 4), 0.09, atEdge);
+  doors.slice(0, at.length).forEach((p, i) => place.push({ p, x: at[i].x, y: at[i].top - 0.004, kind: 'door' }));
+  const key = JSON.stringify(place.map((q) => [q.p.id || q.p.label, q.x.toFixed(3), q.y.toFixed(3), q.kind]));
   if (key === G.figKey) return;
   G.figKey = key;
   box.replaceChildren();
   place.forEach(({ p, x, y, kind }, i) => {
     const near = !!p.approach;
     const door = kind === 'door';
+    const go = p.court ? () => meetCourt(p.court, p.label) : () => talkTo(p.id);
     box.append(h('button', {
-      type: 'button', class: 'figure' + (near ? ' near' : '') + (door ? ' door' : ''),
+      type: 'button', class: 'figure' + (near ? ' near' : '') + (door ? ' door' : '') + (p.court ? ' envoy' : ''),
       style: `left:${(x * 100).toFixed(1)}%;top:${(y * 100).toFixed(1)}%;--d:${(i * 0.18).toFixed(2)}s`,
       'aria-label': door ? `${p.label}の家の戸を叩く` : `${p.label}に話しかける`,
-      onclick: () => talkTo(p.id),
+      onclick: go,
     },
     door ? null : h('span', { class: 'mark' }),
     h('span', { class: 'who', text: p.label }),
-    door ? h('span', { class: 'doing', text: '戸を叩く' }) : p.line ? h('span', { class: 'doing', text: p.line }) : null));
+    door ? h('span', { class: 'doing', text: p.at === 'bed' ? '床に就いている' : '戸を叩く' }) : p.line ? h('span', { class: 'doing', text: p.line }) : null));
   });
 }
 
@@ -1214,7 +1269,8 @@ function renderVerbs() {
   ];
   const minor = [
     ['look', 'あたりを見る', () => { setShot('street'); lookAround(); }],
-    sc.slot === 'evening' || sc.slot === 'night' ? ['dawn', '夜を明かす', () => passNight()] : null,
+    ['hour', PASS_WORD[sc.slot_key || sc.slot] || '時を待つ', () => passHour()],
+    G.attempt && !G.attempt.done ? ['trace', '跡をたどる', () => followTrail()] : null,
     ['graves', '墓地を歩く', () => walkGraves()],
     sc.shrine ? ['pray', '祠へ', () => openPray()] : null,
     ['notes', '覚え書き', () => openNotebook()],
@@ -1250,25 +1306,80 @@ function leaveTalk() {
   G.talking = false;
   for (const b of document.querySelectorAll('#read .choices:not(.spent)')) b.classList.add('spent');
   $('#stage').classList.remove('focus');
+  renderFigures();
 }
 
-/** 夜を明かす：カーネルの wait 1日（日が改まると、刻限は朝になる）。幕は下ろさず、絵の中で移ろう。 */
-async function passNight() {
+/** 時が移る：カーネルの pass（朝→昼→夕暮れ→夜→翌朝）。幕は下ろさず、絵の中で移ろう。 */
+const PASS_WORD = { morning: '昼まで過ごす', midday: '日が傾くまで過ごす', evening: '夜を待つ', night: '夜を明かす' };
+async function passHour() {
   leaveTalk();
   G.busy = true;
   try {
-    const r = await act({ cmd: 'wait', days: 1 });
+    const r = await act({ cmd: 'pass' });
     G.castShot = null; G.arriving = false;
-    await showPicture({ override: { time: 'night' }, slow: true });
-    await sleep(1200);
+    if (G.shot === 'approach' || G.shot === 'graveyard' || G.shot === 'shrine') G.shot = 'street';
     await refresh();
     await showPicture({ slow: true });
-    const kids = [para(G.scene.sky, 'lead')];
+    const kids = [];
+    if (r.days_passed) kids.push(para(G.scene.sky, 'lead'));
     for (const n of (r.news || []).slice(0, 3)) kids.push(para(undate(n.text)));
-    passage(kids);
+    if (kids.length) passage(kids);
     renderWhere(); renderVerbs(); renderFigures(); renderDev();
   } finally { G.busy = false; }
-  letThemCome();
+}
+
+/** 宮廷・組合の使いに応える：会話として。答えはカーネルの court.answers（言葉はカーネルの ANSWERS と同じ）。 */
+const ANSWER_WORD = { go: '参上する', refuse: '丁重に断る', stall: '返事を先に延ばす', lie: 'ただの薬草売りだと言う', serve: '仕える', bargain: '条件をつけて引き受ける', leave: 'この国を出る', threaten: '力の片鱗を見せて、手を引けと告げる', accept: '縁組みを受ける' };
+function meetCourt(c, label) {
+  if (G.busy) return;
+  G.talking = { court: c.realm, label };
+  renderFigures();
+  showPicture();
+  const kids = [h('div', { class: 'speaker-head' }, h('p', { class: 'speaker', text: label }))];
+  for (const l of c.lines || []) kids.push(para(l, 'spoken'));
+  const box = h('div', { class: 'choices' });
+  for (const k of c.answers) {
+    const text = c.awaiting === 'task' && k === 'accept' ? '引き受ける' : c.awaiting === 'task' && k === 'refuse' ? 'できぬと断る' : (ANSWER_WORD[k] || k);
+    box.append(h('button', {
+      type: 'button', class: 'choice', 'data-key': k,
+      onclick: guard(async () => {
+        if (G.busy) return;
+        G.busy = true;
+        box.classList.add('spent');
+        try {
+          const r = await act({ cmd: 'court', realm: c.realm, answer: k });
+          const after = [h('p', { class: 'you' }, h('span', { class: 'you-tag', text: 'あなた' }), text)];
+          for (const l of r.said || []) after.push(para(l, 'spoken'));
+          G.talking = false;
+          await refresh();
+          passage(after, 'talk');
+          renderAll();
+        } finally { G.busy = false; }
+      }),
+    }, h('span', { class: 'dash', text: '——' }), text));
+  }
+  kids.push(box);
+  passage(kids, 'talk');
+}
+
+/** 刃物を持って来た者の跡をたどる（カーネルの trace。ひと足ずつ）。 */
+async function followTrail() {
+  leaveTalk();
+  G.busy = true;
+  try {
+    let r;
+    try { r = await act({ cmd: 'trace' }); } catch (e) {
+      const m = String(e && e.message || e);
+      const begin = m.match(/trail begins in (.+)$/), lives = m.match(/^(.+) lives in (.+)$/);
+      passage([para(begin ? `跡は、${begin[1]}から始まっている。` : lives ? `${lives[1]}は、${lives[2]}に住んでいる。` : 'ここでは、跡はたどれない。', 'quiet')]);
+      return;
+    }
+    passage([h('p', { class: 'kicker', text: '跡をたどる' }), ...r.lines.map((l) => para(l, 'spoken'))], 'talk');
+    if (r.done) G.attempt.done = true;
+    writeSave();
+    await refresh();
+    renderVerbs();
+  } finally { G.busy = false; }
 }
 
 // ════════════════════════════════════════════════════════════════════ 話す
@@ -1364,7 +1475,7 @@ async function endTalk(said) {
   const conv = G.talking;
   const after = [];
   if (said.offer) {
-    const target = guessTarget(conv && conv.lastChoice ? conv.lastChoice.text : '', said.offer);
+    const target = said.offer_target && said.offer_target.person != null ? said.offer_target.person : null;
     after.push(h('p', { class: 'offer' }, h('span', { class: 'working-words', text: `「${said.offer.words}」` })));
     after.push(h('div', { class: 'choices' }, h('button', {
       type: 'button', class: 'choice gold', onclick: guard(() => openLoom({ working: said.offer, target, origin: conv ? `${conv.label}との話から` : '' })),
@@ -1380,17 +1491,6 @@ async function endTalk(said) {
   await refresh();
   if (after.length) passage(after, 'talk');
   renderAll();
-}
-
-/** 「〜を診せてくれないか」のような選択から、術の向かう先を推し量る（見つからなければ未定）。 */
-function guessTarget(text, offer) {
-  if (!offer || !['person', 'house', 'thing'].includes(offer.scope)) return null;
-  const cands = [];
-  for (const o of G.scene.ongoing || []) for (const p of o.people || []) cands.push(p);
-  for (const p of G.scene.people || []) cands.push({ id: p.id, name: p.name });
-  for (const c of cands) if (text && text.includes(given(c.name))) return c.id;
-  const sick = (G.scene.ongoing || []).find((o) => ['ill', 'bedridden'].includes(o.kind));
-  return sick && sick.people[0] ? sick.people[0].id : null;
 }
 
 // 向こうから来る人：着いて少しすると、最初の一人が声をかけてくる
@@ -1444,10 +1544,6 @@ function openLoom(preset) {
   L.origin = preset && preset.origin ? preset.origin : null;
   if (L.slot === 'midday') L.slot = G.scene.slot || 'midday';
   if (preset && preset.working) L.venue = PERSON_LEVEL.includes(L.working.scope) ? 'beside' : ['growth', 'water', 'ground', 'warmth'].includes(L.working.quantity) ? 'field' : 'outside';
-  if (PERSON_LEVEL.includes(L.working.scope) && !L.target) {
-    const sick = (G.scene.ongoing || []).find((o) => ['ill', 'bedridden'].includes(o.kind));
-    if (sick && sick.people[0] && L.working.quantity === 'fever') L.target = sick.people[0].id;
-  }
   $('#loom').hidden = false;
   document.body.classList.add('weaving');
   renderFigures();
@@ -1641,11 +1737,6 @@ async function release() {
   let r;
   try { r = await act(req); } catch (e) { G.busy = false; fail(e); return; }
   G.deeds.push(r.event);
-  // 一軒に火を足す術が通れば、その家は焼ける（絵に残す。日誌と同じく保存される）
-  const w0 = r.working || req.working;
-  if (w0.quantity === 'fire' && w0.op === 'add' && w0.scope === 'house' && ['took', 'spilled'].includes(r.outcome)) {
-    (G.marks[here()] = G.marks[here()] || {}).burnt = (req.target || 1);
-  }
   writeSave();
   spell(req.working.quantity, r.outcome, req.working.scope);
   await sleep(1400);
@@ -1657,7 +1748,7 @@ async function release() {
     h('p', { class: 'working-words', text: `「${r.working.words}」` }),
     para(r.seen, 'seen-result'),
   ];
-  const told = undate(r.chronicle).replace(/（[^）]*）/g, '');
+  const told = undate(r.chronicle_public || '');
   if (told && told !== r.seen) kids.push(para(told));
   const wit = r.witnesses || [];
   kids.push(para(wit.length ? `見ていたのは、${wit.slice(0, 4).map((p) => labelFor(p.id, p.name)).join('、')}${wit.length > 4 ? `、ほか${kan(wit.length - 4)}人` : ''}。` : '誰も見ていなかった。', 'quiet'));
@@ -1823,7 +1914,7 @@ async function passTime(req) {
   if (G.busy) return;
   G.busy = true;
   closeSheet();
-  const before = { date: G.sum.date, year: G.sum.year, day: G.sum.day, month: G.sum.month };
+  const before = { date: G.sum.date, year: G.sum.year, day: G.sum.day, season: G.scene.season };
   const veil = openVeil('passage');
   const vi = $('#veil-inner');
   vi.replaceChildren(
@@ -1834,11 +1925,13 @@ async function passTime(req) {
   const yearsPassed = (r.day !== undefined ? r.day : (r.to || G.sum.day)) - before.day;
   // 季節の移ろいを、絵で
   const steps = Math.min(4, Math.floor(yearsPassed / 90));
-  let mo = before.month || 1;
+  // 幕の向こうで季節が巡る（カーネルの季節の順に。畑はその季節の姿で）
+  const ORDER = [['spring', 'growing'], ['summer', 'growing'], ['autumn', 'ripe'], ['winter', 'fallow']];
+  let si = Math.max(0, ['spring', 'summer', 'autumn', 'winter'].indexOf(SEASON_KEY[before.season] || 'summer'));
   for (let i = 0; i < steps; i++) {
-    mo = ((mo + 2) % 12) + 1;
-    const [season, ripe] = lookOf(mo);
-    await showPicture({ override: { season, ripe, trouble: null, time: i % 2 ? 'dusk' : 'day' }, slow: true });
+    si = (si + 1) % 4;
+    const [season, fieldState] = ORDER[si];
+    await showPicture({ override: { season, fieldState, damage: null, falling: null, weather: season === 'winter' ? 'snow' : 'clear', time: i % 2 ? 'dusk' : 'day' }, slow: true });
     await sleep(900);
   }
   await refresh();
@@ -1850,6 +1943,7 @@ async function passTime(req) {
   const lines = [];
   if (r.observations) for (const o of r.observations.slice(-3)) lines.push({ text: o, cls: 'obs' });
   if (r.yours) for (const y of r.yours.slice(0, 4)) lines.push({ text: y.text, cls: 'yours' });
+  for (const x of r.news || []) if (x.kind === 'court' && /刃物/.test(x.text)) G.attempt = G.attempt || { day: x.day };
   const news = pickNews(r.news || [], yearsPassed);
   for (const n of news) lines.push({ text: n.text, date: yearsPassed > 360 ? n.date.split(' ')[0] : null });
   const list = h('div', { class: 'v-news' });
@@ -2017,12 +2111,18 @@ function pickDest(id) {
   wrap.replaceChildren(paintMap(id));
   const box = $('#map-pick');
   if (id === here()) { box.replaceChildren(para(`${G.scene.name}。いま、ここにいる。`, 'quiet')); return; }
-  const route = shortestPath(here(), id);
   const sp = spot(id);
-  const via = route.path.slice(0, -1).map((x) => spot(x).name);
+  const born = G.sum.player.born_in && G.sum.player.born_in.id === id;
+  const kinThere = (G.sum.player.kin || []).filter((k) => k.alive && k.home === id).map((k) => `${k.role}の${given(k.name)}`);
+  const info = para('', 'quiet');
+  ask({ cmd: 'route', to: id }).then((route) => {
+    const via = route.legs.slice(0, -1).map((l) => l.name);
+    info.textContent = `ここから、歩いて${kan(route.days)}日ほど。${via.length ? via.join('、') + 'を通っていく。' : ''}`;
+  }).catch(() => {});
   box.replaceChildren(
-    h('p', { class: 'dest' }, h('span', { class: 'dest-name', text: sp.name }), h('span', { class: 'dest-realm', text: realmOf(sp) })),
-    para(`ここから、歩いて${kan(route.days)}日ほど。${via.length ? via.join('、') + 'を通っていく。' : ''}`, 'quiet'),
+    h('p', { class: 'dest' }, h('span', { class: 'dest-name', text: sp.name }), h('span', { class: 'dest-realm', text: born ? '生まれた里' : realmOf(sp) })),
+    info,
+    kinThere.length ? para(`${kinThere.join('、')}がいる。`, 'quiet') : null,
     h('p', null, h('button', { type: 'button', class: 'primary', id: 'go', onclick: guard(() => travel(id)) }, '発つ')),
   );
 }
@@ -2030,8 +2130,6 @@ function pickDest(id) {
 async function travel(to) {
   leaveTalk();
   if (G.busy) return;
-  const route = shortestPath(here(), to);
-  if (!route) return;
   G.busy = true;
   closeSheet();
   openVeil('road');
@@ -2043,10 +2141,9 @@ async function travel(to) {
   G.seen[here()] = G.sum.day;
   let last;
   try {
-    for (const hop of route.path) {
-      last = await act({ cmd: 'travel', to: hop });
-      for (const l of last.road || []) { lines.append(h('p', { class: 'v-line', text: l })); await sleep(420); }
-    }
+    last = await act({ cmd: 'travel', to, route: true });
+    const legs = last.legs || [{ road: last.road }];
+    for (const leg of legs) for (const l of leg.road || []) { lines.append(h('p', { class: 'v-line', text: l })); await sleep(420); }
   } catch (e) { G.busy = false; closeVeil(); fail(e); return; }
   await refresh({ map: true });
   G.shot = 'approach'; G.arriving = true; G.castShot = null;
@@ -2115,15 +2212,20 @@ function openPray() {
   openSheet('pray',
     h('h2', { text: G.scene.shrine }),
     h('p', { class: 'sub', text: '祠の前に立つ。何を願う。' }),
-    h('div', { class: 'stays' }, ASKS.map(([k, t]) => h('button', { type: 'button', class: 'stay', onclick: guard(() => pray(k)) }, `${t}願う`))),
+    h('div', { class: 'stays' }, ASKS.map(([k, t]) => h('button', { type: 'button', class: 'stay', 'data-ask': k, onclick: guard(() => pray(k, vigil.days)) }, `${t}願う`))),
+    h('p', { class: 'study' }, h('span', { text: '通うのは、' }),
+      h('select', { class: 'quiet-select', 'aria-label': '幾日', onchange: (e) => { vigil.days = Number(e.target.value); } },
+        [[1, 'ひと朝'], [3, '三日'], [7, '七日'], [30, 'ひと月']].map(([d, t]) => h('option', { value: d, selected: d === vigil.days }, t))),
+      h('span', { text: '。' })),
   );
 }
-async function pray(k) {
+const vigil = { days: 1 };
+async function pray(k, days) {
   if (G.busy) return;
   G.busy = true;
   closeSheet();
   let r;
-  try { r = await act({ cmd: 'pray', ask: k }); } catch (e) { G.busy = false; fail(e); return; }
+  try { r = await act(days > 1 ? { cmd: 'pray', ask: k, days } : { cmd: 'pray', ask: k }); } catch (e) { G.busy = false; fail(e); return; }
   await refresh();
   const kids = [para(undate(r.text))];
   if (r.offer) {
@@ -2184,7 +2286,7 @@ async function opening(seed) {
     h('p', { class: 'title', text: 'うたかた' }),
     h('p', { class: 'v-line breathe', text: '世界を生んでいる。' }),
   );
-  G.seed = seed; G.journal = []; G.deeds = []; G.met = {}; G.seen = {}; G.marks = {};
+  G.seed = seed; G.journal = []; G.deeds = []; G.met = {}; G.seen = {}; G.attempt = null;
   try {
     await ask({ cmd: 'new', seed });
     G.journal.push({ cmd: 'new', seed });
@@ -2253,7 +2355,7 @@ async function resume(save) {
   const vi = $('#veil-inner');
   const status = h('p', { class: 'v-line breathe', text: '世界を思い出している。' });
   vi.replaceChildren(h('p', { class: 'title', text: 'うたかた' }), status);
-  G.seed = save.seed; G.deeds = save.deeds || []; G.met = save.met || {}; G.seen = save.seen || {}; G.marks = save.marks || {};
+  G.seed = save.seed; G.deeds = save.deeds || []; G.met = save.met || {}; G.seen = save.seen || {}; G.attempt = save.attempt || null;
   const journal = save.journal || [];
   const changed = save.digest && G.digest && save.digest !== G.digest;
   let broke = null;

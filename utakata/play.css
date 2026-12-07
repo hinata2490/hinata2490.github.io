@@ -447,3 +447,11 @@ body.weaving #figures, body.sheeted #figures, body.veiled #figures { display: no
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .01s !important; transition-duration: .01s !important; }
 }
+
+/* ───────── 術を使う人（あたりを見る） */
+.passage .craft { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2em .9em; margin: .25em 0; font-size: .92em; }
+.passage .craft-who { color: #efe4c8; }
+.passage .craft-age { color: var(--ink-mute); font-size: .82em; letter-spacing: .1em; }
+.passage .craft-knows { flex-basis: 100%; padding-left: 1.2em; color: var(--ink-soft); font-size: .86em; letter-spacing: .06em; }
+.figure.envoy .who { color: #f3d9a2; letter-spacing: .14em; }
+.figure.envoy .mark { background: #e9c27a; }
