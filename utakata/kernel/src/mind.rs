@@ -111,7 +111,7 @@ fn pile_cap(why: Why) -> i32 {
     }
 }
 
-fn add_mod(w: &mut World, holder: PersonId, other: PersonId, why: Why, v: i32, ev: EventId) {
+pub fn add_mod(w: &mut World, holder: PersonId, other: PersonId, why: Why, v: i32, ev: EventId) {
     if holder.is_none() || other.is_none() || holder == other || v == 0 || !w.present(holder) || other.ix() >= w.persons.len() {
         return; // (nobody holds a tie to someone they cannot name)
     }
@@ -151,7 +151,7 @@ fn add_mod(w: &mut World, holder: PersonId, other: PersonId, why: Why, v: i32, e
 }
 
 /// Bad blood between two people is talked out: the sore modifiers are halved.
-fn soften(w: &mut World, holder: PersonId, other: PersonId) {
+pub fn soften(w: &mut World, holder: PersonId, other: PersonId) {
     if let Some(t) = w.pm(holder).ties.iter_mut().find(|t| t.who == other) {
         for m in &mut t.mods {
             if m.v < 0 {

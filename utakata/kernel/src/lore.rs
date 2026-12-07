@@ -751,7 +751,7 @@ pub fn outbreak(w: &mut World, s: SettleId) {
     begin_fever(w, s, PersonId::NONE, SettleId::NONE);
 }
 
-fn begin_fever(w: &mut World, s: SettleId, carrier: PersonId, from: SettleId) {
+pub fn begin_fever(w: &mut World, s: SettleId, carrier: PersonId, from: SettleId) {
     let day = w.day;
     let cause = if from.is_some() { w.s(from).plague_event } else { EventId::NONE };
     let mut rng = Rng::keyed(w.seed, s.0 as u64, day as i64, P::EPIDEMIC);

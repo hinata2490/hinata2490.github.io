@@ -108,6 +108,8 @@ fn blank_settlement(id: SettleId, name: String, kind: SettleKind, x: i32, y: i32
         famine_event: EventId::NONE,
         feasts: Vec::new(),
         fire_event: EventId::NONE,
+        ward_until: 0,
+        held_weather: None,
     }
 }
 

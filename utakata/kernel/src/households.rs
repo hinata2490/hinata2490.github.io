@@ -70,6 +70,7 @@ pub fn create_person(w: &mut World, np: NewPerson, h: HouseId) -> PersonId {
         ties: Vec::new(),
         beliefs: Vec::new(),
         memo: None,
+        forgot: Vec::new(),
     });
     insert_sorted(&mut w.hm(h).members, id);
     w.enlist(id);

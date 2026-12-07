@@ -402,6 +402,10 @@ impl From<LoreRow> for Lore {
     }
 }
 
+fn is_zero(d: &Day) -> bool {
+    *d == 0
+}
+
 fn eid_is_none(e: &EventId) -> bool {
     e.is_none()
 }
@@ -468,6 +472,9 @@ pub struct Person {
     /// What this person remembers of the travelling mage (only for those who met them).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memo: Option<Box<Memo>>,
+    /// Events a working took out of this person's memory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgot: Vec<EventId>,
 }
 
 /// What one person remembers of the player: the face, the name they were
@@ -513,6 +520,49 @@ pub struct Persona {
     pub trade: u8,
     /// Day it was first used.
     pub since: Day,
+}
+
+/// Understanding, in points (level = points / 1000, 0..=5): per quantity,
+/// per operation, of scale (how large) and of precision (how fine).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grasp {
+    pub quantity: Vec<u16>,
+    pub op: Vec<u16>,
+    pub scale: u16,
+    pub precision: u16,
+}
+
+/// A composition: operation x quantity x scope x duration (+ the share of a
+/// place's people or houses it falls on; 0 = all). Codes of `magic::*`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comp {
+    pub op: u8,
+    pub quantity: u8,
+    pub scope: u8,
+    pub duration: u8,
+    pub share: u8,
+}
+
+/// A named composition in the grimoire, with where it came from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    pub name: String,
+    pub comp: Comp,
+    /// Index into `magic::OLD_WORKINGS` for those the player carried in from before (or -1).
+    pub old: i32,
+    /// The event it came from (a teaching, the player's own first casting), or NONE.
+    pub event: EventId,
+    pub day: Day,
+}
+
+/// What a working of knowing showed: about whom or which place, and two numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Insight {
+    pub day: Day,
+    pub quantity: u8,
+    pub subject: u32,
+    pub a: i32,
+    pub b: i32,
 }
 
 /// One stay of the player in a settlement (`to == 0` while it lasts).
@@ -685,6 +735,12 @@ pub struct Settlement {
     /// Remembrance days kept here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub feasts: Vec<Feast>,
+    /// No house here catches fire before this day (a working's ward).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ward_until: Day,
+    /// This year's weather, held by a working into the next year: (weather, the year it applies to).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_weather: Option<(Weather, i32)>,
     /// The last house fire here (event), so that someone present the same day can fight it.
     #[serde(default, skip_serializing_if = "eid_is_none")]
     pub fire_event: EventId,
@@ -735,9 +791,18 @@ pub struct Player {
     /// The persona in use (index into `personas`).
     #[serde(default)]
     pub persona: u8,
-    /// Spells known (codes of `mage::Spell`).
+    /// How far the player understands magic (see `magic`).
     #[serde(default)]
-    pub spells: Vec<u8>,
+    pub grasp: Grasp,
+    /// Saved compositions: the grimoire, a memoir of what was found and why.
+    #[serde(default)]
+    pub grimoire: Vec<Saved>,
+    /// What workings of knowing have shown (newest last, at most 40).
+    #[serde(default)]
+    pub insights: Vec<Insight>,
+    /// The player is spent and can do no costly working before this day.
+    #[serde(default)]
+    pub rest_until: Day,
     /// Where the player has stayed, oldest first.
     #[serde(default)]
     pub stays: Vec<Stay>,
@@ -757,7 +822,7 @@ pub struct Player {
 impl Player {
     /// Standing in `loc` from `day`, as nobody in particular.
     pub fn at(loc: SettleId, day: Day) -> Player {
-        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, spells: Vec::new(), stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new() }
+        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, grasp: Grasp::default(), grimoire: Vec::new(), insights: Vec::new(), rest_until: 0, stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new() }
     }
 }
 
