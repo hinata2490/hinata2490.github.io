@@ -55,21 +55,22 @@
 //! | RoadClosed             | -          | -            | -            | where the fever was heard of | -       |
 //! | RoadReopened           | -          | -            | -            | 1 = the fever never came in | days shut |
 //! | Famine                 | -          | -            | -            | days of shortage so far | -            |
-//! | Deed                   | PLAYER     | the one it was for / - | -  | spell code        | `mage::deed_b` packing ***|
+//! | Deed                   | PLAYER     | the one it was for / - | -  | `mage::deed_a` packing | `mage::deed_b` packing ***|
 //! | Recognized             | recogniser | PLAYER       | -            | years since last seen | persona then   |
-//! | Remembrance            | -          | -            | -            | 1 = founded       | years since the deed |
-//! | Promised               | PLAYER     | the one promised | whom it concerns | spell code    | persona            |
-//! | SpellTaught            | teacher    | PLAYER       | -            | spell code        | persona            |
+//! | Remembrance            | proposer / - | -          | who resisted / - | 0 kept, 1 founded, 3 turned down, 4 lapsed | years since the deed |
+//! | Promised               | PLAYER     | the one promised | -        | -                 | persona            |
+//! | SpellTaught            | the keeper of a folk working | PLAYER | - | `magic::FOLK` index | persona       |
 //! | Suspected              | suspicious | PLAYER       | -            | 0 witchcraft, 1 a lie, 2 did nothing | deed or trouble event id / -1 |
 //! | Confided               | PLAYER     | the one told | -            | persona           | -                  |
 //! | Credit                 | claimant   | -            | -            | deed event id     | 1 took it, 0 gave it to the traveller |
 //! | Sojourn                | PLAYER     | -            | -            | persona           | from settlement / -1 |
 //! | Attempt                | PLAYER     | aimed at     | -            | packed composition | outcome class (`magic::Outcome`) |
 //! | Experiment             | PLAYER     | touched      | -            | study topic       | what happened (`magic::MISHAPS`) |
-//! | Matter                 | handler    | -            | -            | substance         | step (`magic::MatterStep`) |
+//! | Matter                 | handler    | holder / giver / the dead | - | substance         | step (`magic::MatterStep`) |
 //! | Pact                   | PLAYER     | -            | -            | dispensation      | state (0 offered 1 held 2 spent 3 broken) |
 //!
-//! \*\*\* Deed `b`: persona << 16 | lives changed << 2 | death averted << 1 | done openly.
+//! \*\*\* Deed `a`: packed composition (23 bits) | weight << 23.
+//! Deed `b`: persona << 16 | lives changed (11 bits) << 5 | perceived (0..3) << 3 | harm << 2 | death averted << 1 | seen done.
 //!
 //! \*\* Quarrel topics: 0 water, 1 a field boundary, 2 a debt, 3 straying animals,
 //! 4 gossip, 5 trade, 6 the running of a shared house, 7 an inheritance, 8 the terms of a wedding.

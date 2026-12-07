@@ -256,14 +256,16 @@ pub fn anomaly(w: &World) -> Option<SettleId> {
 
 pub const T_SCALE: u8 = 20;
 pub const T_PRECISION: u8 = 21;
+/// Operations as study topics: `T_OP + op` (clear of the quantity codes).
+pub const T_OP: u8 = 30;
 
-/// Study topics: quantities, operations (10 + op), scale, precision.
+/// Study topics: quantities, operations (`T_OP + op`), scale, precision.
 pub fn topic_by_key(k: &str) -> Option<u8> {
     if let Some(q) = q_by_key(k) {
         return Some(q);
     }
     if let Some(o) = op_by_key(k) {
-        return Some(10 + o);
+        return Some(T_OP + o);
     }
     match k {
         "scale" => Some(T_SCALE),
@@ -276,7 +278,7 @@ pub fn topic_key(t: u8) -> &'static str {
     match t {
         T_SCALE => "scale",
         T_PRECISION => "precision",
-        10..=15 => OPS[(t - 10) as usize].0,
+        30..=35 => OPS[(t - T_OP) as usize].0,
         q => qkey(q),
     }
 }
@@ -285,7 +287,7 @@ pub fn topic_name(t: u8) -> &'static str {
     match t {
         T_SCALE => "大きさ",
         T_PRECISION => "細やかさ",
-        10..=15 => OPS[(t - 10) as usize].1,
+        30..=35 => OPS[(t - T_OP) as usize].1,
         q => qname(q),
     }
 }
@@ -298,7 +300,7 @@ pub fn grasp_of(g: &Grasp, topic: u8) -> u8 {
     match topic {
         T_SCALE => level(g.scale),
         T_PRECISION => level(g.precision),
-        10..=15 => level(*g.op.get((topic - 10) as usize).unwrap_or(&0)),
+        30..=35 => level(*g.op.get((topic - T_OP) as usize).unwrap_or(&0)),
         q => level(*g.quantity.get(q as usize).unwrap_or(&0)),
     }
 }
@@ -307,7 +309,7 @@ fn points_mut(g: &mut Grasp, topic: u8) -> &mut u16 {
     match topic {
         T_SCALE => &mut g.scale,
         T_PRECISION => &mut g.precision,
-        10..=15 => &mut g.op[(topic - 10) as usize],
+        30..=35 => &mut g.op[(topic - T_OP) as usize],
         q => &mut g.quantity[q as usize],
     }
 }
@@ -324,7 +326,7 @@ pub fn needs(c: &Comp, novelty: i32) -> Vec<(u8, u8)> {
     let lasting = (c.duration == D_LASTING) as u8;
     let mut v = vec![
         (c.quantity, [1, 2, 2, 3, 3, 4][c.op as usize] + lasting),
-        (10 + c.op, [1, 2, 2, 2, 3, 3][c.op as usize]),
+        (T_OP + c.op, [1, 2, 2, 2, 3, 3][c.op as usize]),
         (T_SCALE, ([0, 0, 1, 2, 4][c.scope as usize] + (c.duration >= D_YEAR) as u8).min(5)),
     ];
     let fine = match (c.quantity, c.scope) {
@@ -1491,6 +1493,8 @@ pub fn true_cause(w: &World, c: &Comp, a: &Args, how: &How) -> (Cause, Option<Ef
     if let Ok(e) = &eff {
         if let Some(d) = e.beyond {
             match dispensation_for(w, c, d) {
+                // lent the domain, and still nothing here for it to act on
+                Some(_) if e.changes.is_empty() => return (Cause::NothingThere, None, 0, None),
                 Some(i) => disp = Some(i),
                 None => return (Cause::Law, Some(e.clone()), cost_under(law, c, e, w.day), None),
             }
@@ -1841,9 +1845,13 @@ pub fn apply(w: &mut World, deed: EventId, c: &Comp, e: &Effects) {
             Change::ForgetPlace { s } => {
                 let ds: Vec<EventId> = w.player.deeds.clone();
                 w.sm(*s).lore.retain(|l| !ds.contains(&l.event));
-                w.sm(*s).feasts.clear();
+                w.sm(*s).feasts.retain(|f| !ds.contains(&f.event));
                 for r in w.s(*s).residents.clone() {
                     forget(w, r);
+                }
+                // and what each house tells its children
+                for h in w.households.iter_mut().filter(|h| h.settle == *s) {
+                    h.tales.retain(|d| !ds.contains(d));
                 }
             }
             Change::Remember { p } => w.pm(*p).forgot.clear(),
@@ -2098,6 +2106,47 @@ pub enum MatterStep {
     Priced = 4,
     Sold = 5,
     Given = 6,
+    /// The house that held it was gone; it passed to kin (or to the shrine).
+    Inherited = 7,
+}
+
+/// A new substance outlives the year it was made: once a month, what a house
+/// that is no more held passes to the old head's child (else the shrine
+/// keeper); and once a year, where it is kept, the story of how it came is
+/// told again over it.
+fn matter_after(w: &mut World) {
+    let day = w.day;
+    if day % 30 != 0 {
+        return;
+    }
+    for i in NATURAL.len()..w.substances.len() {
+        let sub = i as u16;
+        let Some(made) = w.log.get(w.substances[i].made).map(|e| (e.id, e.day)) else { continue };
+        let gone: Vec<HouseId> = w.households.iter().filter(|h| h.dissolved.is_some() && h.goods.iter().any(|g| g.sub == sub && g.qty > 0)).map(|h| h.id).collect();
+        for h in gone {
+            let qty = w.h(h).goods.iter().find(|g| g.sub == sub).map_or(0, |g| g.qty);
+            let head = w.h(h).head;
+            let at = w.h(h).settle;
+            let kin = if head.is_some() { w.p(head).children.iter().copied().filter(|&c| w.present(c)).min() } else { None };
+            let to = kin.or_else(|| of_trade(w, at, Occupation::ShrineKeeper));
+            let Some(to) = to else { continue };
+            let th = w.p(to).household;
+            hold(w, h, sub, -qty);
+            hold(w, th, sub, qty);
+            let ev = w.ev(EventKind::Matter, w.p(to).home).actor(to).patient(head).a(i as i32).b(MatterStep::Inherited as i32).sig(1).reason(Reason::Custom).cause(made.0);
+            w.commit(ev);
+        }
+        if (day - made.1) % DAYS_PER_YEAR < 30 && day > made.1 + 30 {
+            let mut places: Vec<SettleId> = holders(w, sub).into_iter().map(|h| w.h(h).settle).collect();
+            places.sort();
+            places.dedup();
+            for s in places {
+                for l in w.sm(s).lore.iter_mut().filter(|l| l.event == made.0) {
+                    l.strength = (l.strength as i32 + 25).min(250) as u8;
+                }
+            }
+        }
+    }
 }
 
 /// What a merchant would ask per unit: by how it shines, lasts, weighs, its colour and how rare it is.
@@ -2124,6 +2173,7 @@ fn of_trade(w: &World, s: SettleId, o: Occupation) -> Option<PersonId> {
 
 /// Once a day: new substances go through people's hands.
 fn matter_daily(w: &mut World) {
+    matter_after(w);
     let day = w.day;
     for i in NATURAL.len()..w.substances.len() {
         let sub = &w.substances[i];
@@ -2250,6 +2300,16 @@ pub fn substance_words(s: &Substance) -> String {
     format!("{}{what}", v.join("、"))
 }
 
+/// The same, short, as people say it after the first telling: 「黄色に光る重い金属」
+pub fn substance_short(s: &Substance) -> String {
+    let p = &s.props;
+    let colour = COLOURS[(p[3] as usize).min(8)];
+    let look = if p[2] >= 60 { format!("{colour}に光る") } else { format!("{colour}の") };
+    let heft = if p[0] >= 80 { "重い" } else if p[0] <= 20 { "軽い" } else { "" };
+    let what = if p[2] >= 40 && p[0] >= 60 { "金属" } else if p[1] >= 60 { "石" } else { "塊" };
+    format!("{look}{heft}{what}")
+}
+
 // ----- the land's mana -------------------------------------------------------------------------------
 
 /// Once a day: mana comes back to the caster and to the land.
@@ -2351,7 +2411,7 @@ pub fn study(w: &mut World, topic: u8, days: i32) -> Result<StudyResult, String>
 fn experiment(w: &mut World, topic: u8, lvl: i32, rng: &mut Rng) {
     let here = w.player.loc;
     let slip = rng.permille((420 - lvl * 70).max(40) as u32);
-    let q = if topic < QN as u8 { topic } else if topic == T_SCALE { Q_MANA } else if topic == T_PRECISION { Q_MEMORY } else { [Q_WATER, Q_GROWTH, Q_MANA, Q_WATER, Q_FIRE, Q_MATTER][((topic - 10) % 6) as usize] };
+    let q = if topic < QN as u8 { topic } else if topic == T_SCALE { Q_MANA } else if topic == T_PRECISION { Q_MEMORY } else { [Q_WATER, Q_GROWTH, Q_MANA, Q_WATER, Q_FIRE, Q_MATTER][((topic - T_OP) % 6) as usize] };
     let mishap = match q {
         Q_WATER => 0,
         Q_FIRE => 1,
@@ -2731,6 +2791,21 @@ fn weather_word(x: Weather) -> &'static str {
     }
 }
 
+/// What the year's fields come to under a weather.
+fn harvest_word(x: Weather) -> &'static str {
+    match x {
+        Weather::Good => "よく実る",
+        Weather::Normal => "並の出来に落ち着く",
+        Weather::Poor => "実りが薄くなる",
+        Weather::Drought => "日照りに焼ける",
+        Weather::LongRain => "長雨に腐る",
+        Weather::Flood => "水に浸かる",
+        Weather::Blight => "麦が病む",
+        Weather::Frost => "遅霜にやられる",
+        Weather::Hail => "雹に打たれる",
+    }
+}
+
 /// The expected effect of a working, as the mage pictures it (one sentence per kind of change).
 pub fn effect_text(w: &World, e: &Effects) -> String {
     let day = w.day;
@@ -2742,7 +2817,7 @@ pub fn effect_text(w: &World, e: &Effects) -> String {
     let mut said: Vec<&'static str> = Vec::new();
     for c in &e.changes {
         let (key, text): (&'static str, String) = match c {
-            Change::Weather { s, to } => ("w", format!("{}の今年の空が{}に変わる", pl(*s), weather_word(*to))),
+            Change::Weather { s, to } => ("w", format!("{}の今年の畑は{}", pl(*s), harvest_word(*to))),
             Change::HoldWeather { s, to, until_year } => ("hw", format!("{}では{}年先まで{}が続く", pl(*s), crate::narrate::kanji((until_year - year_of(day)).max(1)), weather_word(*to))),
             Change::Fertility { s, by } => ("fe", format!("{}の土が{}", pl(*s), if *by > 0 { "肥える" } else { "痩せる" })),
             Change::PlotsMax { s, by } => ("pm", format!("{}の拓ける土地が{}", pl(*s), if *by > 0 { "広がる" } else { "狭まる" })),

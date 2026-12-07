@@ -2920,7 +2920,13 @@ pub fn deed_phrase(w: &World, ev: &Event) -> Option<(String, String)> {
         (Q_WATER, true) => s("空を荒らして畑をだめにした", "空が荒れて畑がだめになった"),
         (Q_GROWTH, false) => {
             if ev.causes.iter().any(|&x| x.is_some()) || c.duration >= D_SEASON {
-                s("病んだ麦を刈り入れまでに立ち直らせた", "病んでいた麦が、刈り入れまでに持ち直した")
+                match cause {
+                    Some(EventKind::Hail) => s("雹に打たれた麦を刈り入れまでに起き直らせた", "雹に打たれた麦が、刈り入れまでに起き直った"),
+                    Some(EventKind::Frost) => s("霜に焼けた芽を立ち直らせた", "霜に焼けた芽が、もう一度青く伸びた"),
+                    Some(EventKind::Drought) => s("日照りに萎れた麦を立ち直らせた", "日照りに萎れていた麦が、刈り入れまでに持ち直した"),
+                    Some(EventKind::Flood) => s("水に浸かった畑の麦を立ち直らせた", "水に浸かった畑の麦が、刈り入れまでに持ち直した"),
+                    _ => s("病んだ麦を刈り入れまでに立ち直らせた", "病んでいた麦が、刈り入れまでに持ち直した"),
+                }
             } else {
                 s("空の蔵を麦で満たした", "空だった蔵に、いつの間にか麦が満ちていた")
             }
@@ -2971,7 +2977,7 @@ pub fn deed_phrase(w: &World, ev: &Event) -> Option<(String, String)> {
         (Q_GROUND, false) => s("土地を肥やした", "土がひとりでに肥えた"),
         (Q_MATTER, _) if c.op == O_CHANGE => {
             let sub = w.substances.iter().find(|x| x.made == ev.id);
-            let what = sub.map_or("見たこともない塊".to_string(), |x| crate::magic::substance_words(x));
+            let what = sub.map_or("塊".to_string(), |x| crate::magic::substance_short(x));
             Some((format!("見たこともない{what}を生み出した"), format!("見たこともない{what}が、どこからともなく現れた")))
         }
         (Q_MATTER, false) => Some((format!("{them}の家の壊れた道具を元どおりにした"), format!("{them}の家の壊れた道具が、いつの間にか直っていた"))),
@@ -3023,6 +3029,7 @@ fn mage_event(w: &World, ev: &Event, at: &str) -> String {
                 _ => format!("{at}{}年目の{name}が営まれた。", kanji(ev.b.max(1))),
             }
         }
+        Promised if ev.a == 1 => format!("{at}{}が{}に、やれるだけのことをしてみると言った。", traveller(w, ev.b.max(0) as u8), tr(pt)),
         Promised => format!("{at}{}が{}に、また来ると約束した。", traveller(w, ev.b.max(0) as u8), tr(pt)),
         SpellTaught => {
             let name = crate::magic::FOLK.get(ev.a.max(0) as usize).map_or("言い伝えの所作", |f| f.name);
@@ -3031,6 +3038,7 @@ fn mage_event(w: &World, ev: &Event, at: &str) -> String {
         Suspected => match ev.a {
             0 => format!("{at}{}が、旅の者を妖しい術を使う者ではないかと疑った。", tr(a)),
             1 => format!("{at}{}が、旅の者の話を嘘ではないかと疑った。", tr(a)),
+            _ if w.log.get(EventId(ev.b.max(0) as u32)).map_or(false, |x| x.kind == EventKind::Promised) => format!("{at}{}は、旅の者が「やれるだけのことをしてみる」と言ったきり何もしなかったのを、忘れなかった。", tr(a)),
             _ => format!("{at}{}が、旅の者は見ていただけで何もしなかったと恨んだ。", tr(a)),
         },
         Confided => format!("{at}旅の者が{}に、自分のことを少しだけ明かした。", tr(pt)),
@@ -3075,15 +3083,16 @@ fn mage_event(w: &World, ev: &Event, at: &str) -> String {
         }
         Matter => {
             let sub = w.substances.get(ev.a.max(0) as usize);
-            let words = sub.map_or("塊".to_string(), crate::magic::substance_words);
+            let words = sub.map_or("塊".to_string(), crate::magic::substance_short);
             let name = sub.map(|s| s.name.clone()).filter(|n| !n.is_empty());
             let called = name.clone().map_or(format!("その{words}"), |n| format!("「{n}」"));
             match ev.b {
-                1 => format!("{at}{}が、旅の者の残した{words}を「{}」と呼びはじめた。", tr(a), name.unwrap_or_else(|| "名無し".to_string())),
+                1 => format!("{at}{}が、家にいつの間にかあった{words}を「{}」と呼びはじめた。", tr(a), name.unwrap_or_else(|| "名無し".to_string())),
                 2 => format!("{at}{}が{called}を打って、{}の家の飾りにした。", tr(a), tr(pt)),
                 3 => format!("{at}{}が{called}を打とうとしたが、槌を受けつけなかった。", tr(a)),
                 4 => format!("{at}{}が{called}を見て、ひとかけ銀{}枚の値をつけた。", tr(a), kanji(sub.map_or(1, |s| s.price.max(1)))),
                 5 => format!("{at}{}が、{called}の半分を{}に売った。", tr(pt), tr(a)),
+                7 => format!("{at}{}{}の家にあった{called}が、{}の手に渡った。", if ev.patient.is_some() && ev.patient.ix() < w.persons.len() && w.p(ev.patient).died.map_or(false, |d| d <= ev.day) { "亡き" } else { "家をたたんだ" }, tr(pt), tr(a)),
                 _ => format!("{at}{}が、{called}をひとかけ{}に贈った。", tr(a), tr(pt)),
             }
         }

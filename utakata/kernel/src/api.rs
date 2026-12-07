@@ -61,6 +61,11 @@ impl Session {
         Session::default()
     }
 
+    /// A session over a world already made (native tools and tests).
+    pub fn from_world(w: World) -> Session {
+        Session { world: Some(w) }
+    }
+
     /// The world, for native tools and tests.
     pub fn world(&self) -> Option<&World> {
         self.world.as_ref()
@@ -943,8 +948,6 @@ fn cmd_wait(w: &mut World, req: &Value) -> Result<Value, String> {
     let from = w.day;
     let here = w.player.loc;
     w.step(days);
-    w.player.slot = 0;
-    w.player.conv = None;
     let (news, omitted) = cap_news(scene::news_between(w, here, from, w.day));
     Ok(json!({ "day": w.day, "date": n::date_text(w.day), "settlement": here.0, "name": n::sname(w, here), "news": news, "omitted": omitted }))
 }
@@ -1190,7 +1193,7 @@ fn cmd_magic(w: &World, req: &Value) -> Result<Value, String> {
     });
     if omni {
         let g = &w.player.grasp;
-        let topics: Vec<Value> = (0..magic::QN as u8).chain(10..16).chain([magic::T_SCALE, magic::T_PRECISION]).map(|t| json!({ "topic": magic::topic_key(t), "level": magic::grasp_of(g, t) })).collect();
+        let topics: Vec<Value> = (0..magic::QN as u8).chain(magic::T_OP..magic::T_OP + 6).chain([magic::T_SCALE, magic::T_PRECISION]).map(|t| json!({ "topic": magic::topic_key(t), "level": magic::grasp_of(g, t) })).collect();
         out["omniscient"] = json!({ "grasp": topics, "anomaly": magic::anomaly(w).map(|s| s.0), "theory_season": w.player.theory.season, "actual_season": w.laws.global.season });
     }
     Ok(out)

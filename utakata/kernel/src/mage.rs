@@ -481,6 +481,10 @@ pub fn deed(w: &mut World, c: &Comp, a: &Args, e: &Effects, how: &How) -> EventI
     let sig = if weight >= 40 { 4 } else if weight >= 10 { 3 } else if weight >= 3 { 1 } else { 0 };
     let persona = w.player.persona;
     let mut ev = w.ev(EventKind::Deed, here).actor(PLAYER).patient(anchor).a(deed_a(c, weight)).b(deed_b(seen, e.averted > 0, e.harm, e.perceived, e.lives, persona)).sig(sig).reason(Reason::Magic);
+    // a working that answers the place's trouble has that trouble as its cause
+    if let Some(t) = trouble(w, here).filter(|t| !e.harm && t.answer.map_or(false, |x| x.quantity == c.quantity)) {
+        ev = ev.cause(t.event);
+    }
     ev.slot = how.slot.min(3);
     ev.witnesses = wit;
     let id = w.commit(ev);
@@ -764,6 +768,25 @@ fn bereaved(w: &World, p: PersonId, deed: EventId) -> bool {
     w.log.at(w.log.events[deed.ix()].place).iter().map(|&e| &w.log.events[e.ix()]).filter(|e| e.kind == EventKind::Died && e.causes.contains(&deed)).any(|e| e.actor != p && w.is_kin(p, e.actor))
 }
 
+/// Ten days after the traveller promised to try, and nothing was worked at
+/// that place since: the one who was promised remembers it (regard falls,
+/// and they say so: `Suspected` a = 2, b = the promise).
+fn unkept_promises(w: &mut World) {
+    let day = w.day;
+    let here = w.player.loc;
+    let due: Vec<(EventId, PersonId, SettleId)> = w.log.at(here).iter().rev().map(|&e| &w.log.events[e.ix()]).take_while(|e| day - e.day <= 12).filter(|e| e.kind == EventKind::Promised && e.a == 1 && day - e.day == 10).map(|e| (e.id, e.patient, e.place)).collect();
+    for (pr, p, s) in due {
+        let from = w.log.events[pr.ix()].day;
+        let tried = w.log.at(s).iter().rev().map(|&e| &w.log.events[e.ix()]).take_while(|e| e.day >= from).any(|e| matches!(e.kind, EventKind::Deed | EventKind::Attempt) && e.actor == PLAYER);
+        if tried || !w.present(p) {
+            continue;
+        }
+        add_regard(w, p, -20);
+        let ev = w.ev(EventKind::Suspected, s).actor(p).patient(PLAYER).a(2).b(pr.0 as i32).sig(1).reason(Reason::Custom).cause(pr);
+        w.commit(ev);
+    }
+}
+
 /// Once a day. No day is founded by rule: on a deed's first anniversary,
 /// someone with a reason may propose keeping it (the grateful, the bereaved,
 /// the shrine keeper whose god was credited); those who fear the traveller or
@@ -772,6 +795,7 @@ fn bereaved(w: &World, p: PersonId, deed: EventId) -> bool {
 pub fn daily(w: &mut World) {
     crate::magic::daily(w);
     let day = w.day;
+    unkept_promises(w);
     if w.player.deeds.is_empty() {
         return;
     }

@@ -224,9 +224,14 @@ impl World {
         }
     }
 
+    /// Days pass. A new day begins in the morning, and whatever was being said is over.
     pub fn step(&mut self, days: i32) {
         for _ in 0..days {
             self.step_day();
+        }
+        if days > 0 {
+            self.player.slot = 0;
+            self.player.conv = None;
         }
     }
 
