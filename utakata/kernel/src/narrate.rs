@@ -454,6 +454,15 @@ pub fn person_ref(w: &World, id: PersonId, style: RefStyle, day: Day) -> String 
     if id.is_none() {
         return "名も知れぬ人".to_string();
     }
+    if id == crate::mage::PLAYER {
+        return traveller(w, w.player.persona);
+    }
+    if id == crate::mage::SHRINE {
+        return "祠の神さま".to_string();
+    }
+    if id == crate::mage::HEAVEN {
+        return "天の巡り合わせ".to_string();
+    }
     if id == lore::UNKNOWN_TRAVELLER || id.ix() >= w.persons.len() {
         return "旅の者".to_string();
     }
@@ -672,6 +681,9 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
     let gv = |p: PersonId| person_ref(w, p, RefStyle::Given, day);
     let kin = |of: PersonId, who: PersonId| person_ref(w, who, RefStyle::KinOf(of), day);
     let (a, pt, th) = (ev.actor, ev.patient, ev.third);
+    if EventKind::MAGE.contains(&ev.kind) {
+        return mage_event(w, ev, &at);
+    }
     match ev.kind {
         Founder => {
             if w.p(a).age_on(day) < 16 {
@@ -2748,6 +2760,39 @@ fn lore_body(w: &World, ev: &Event, here: SettleId, legend: bool) -> Option<Stri
                 return None;
             }
         }
+        Deed => {
+            let (active, passive) = deed_phrase(w, ev)?;
+            let info = crate::mage::deed_info(ev);
+            match a {
+                x if x == crate::mage::PLAYER => {
+                    let t = crate::mage::trade_name(crate::mage::persona_trade(w, info.persona));
+                    let n = crate::mage::persona_name(w, info.persona);
+                    if legend {
+                        format!("{n}と名のる旅の{t}が{active}")
+                    } else {
+                        format!("旅の{t}の{n}が{active}")
+                    }
+                }
+                x if x == crate::mage::SHRINE => {
+                    if info.harm {
+                        format!("山の神が怒って{active}")
+                    } else {
+                        format!("祠の神さまが{active}")
+                    }
+                }
+                x if x == crate::mage::HEAVEN => format!("どういうわけか、{passive}"),
+                x if x == lore::UNKNOWN_TRAVELLER => format!("通りがかりの旅の者が{active}"),
+                x if x.ix() < w.persons.len() => {
+                    if info.harm {
+                        format!("{}の呪いで、{passive}", who(x))
+                    } else {
+                        format!("{}の祈りが通じて、{passive}", who(x))
+                    }
+                }
+                _ => format!("どういうわけか、{passive}"),
+            }
+        }
+        Recognized => format!("{}が、{}年前とまるで同じ顔の旅の者に出会った", who(a), kanji(ev.a.max(10))),
         _ => return None,
     };
     Some(body)
@@ -2825,5 +2870,213 @@ fn tell(w: &World, here: SettleId, l: &Lore, var: Variant, now: Day, by_carrier:
                 _ => format!("古い話である。{age}、{pl}{body}という。{moral}"),
             }
         }
+    }
+}
+
+// ----- the travelling mage in words ------------------------------------------------------------------
+
+/// The traveller under the persona a deed or visit was done in: 「薬草売りのリオ」.
+fn traveller(w: &World, persona: u8) -> String {
+    crate::mage::persona_label(w, persona)
+}
+
+/// How many died of a deed (the Died events it caused).
+pub fn deed_deaths(w: &World, ev: &Event) -> i32 {
+    w.log.at(ev.place).iter().map(|&e| &w.log.events[e.ix()]).filter(|e| e.kind == EventKind::Died && e.day >= ev.day && e.day <= ev.day + 2 && e.causes.contains(&ev.id)).count() as i32
+        + w.log.at(ev.place).iter().map(|&e| &w.log.events[e.ix()]).filter(|e| e.kind == EventKind::Fire && e.causes.contains(&ev.id)).map(|f| w.log.at(ev.place).iter().map(|&e| &w.log.events[e.ix()]).filter(|e| e.kind == EventKind::Died && e.causes.contains(&f.id)).count() as i32).sum::<i32>()
+}
+
+/// What a deed did, as a stem: (done by someone — 「雨を呼んだ」; happened by itself — 「雨が降った」).
+/// None for workings no one perceives (memory, feeling, the land's mana, knowing).
+pub fn deed_phrase(w: &World, ev: &Event) -> Option<(String, String)> {
+    use crate::magic::*;
+    let info = crate::mage::deed_info(ev);
+    let c = info.comp;
+    let day = ev.day;
+    let pt = ev.patient;
+    let person = pt.is_some() && pt.ix() < w.persons.len();
+    let them = if person { person_ref(w, pt, RefStyle::Trade, day) } else { String::new() };
+    let cause = ev.causes.iter().filter_map(|&x| w.log.get(x)).next().map(|e| e.kind);
+    let dead = deed_deaths(w, ev);
+    let s = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+    match (c.quantity, info.harm) {
+        (Q_WATER, false) => match (c.op, cause) {
+            (O_REMOVE, _) | (_, Some(EventKind::LongRain)) => s("居すわった長雨を止めた", "居すわっていた長雨がふっと止んだ"),
+            (O_HOLD, _) => s("その年の空を次の年までつなぎとめた", "よい空が次の年まで続いた"),
+            (_, Some(EventKind::Drought)) => s("日照りの空に雨を呼んだ", "日照りの空から、急に雨が落ちてきた"),
+            _ => s("畑に雨を呼んだ", "ちょうどよく雨が降った"),
+        },
+        (Q_WATER, true) => s("空を荒らして畑をだめにした", "空が荒れて畑がだめになった"),
+        (Q_GROWTH, false) => {
+            if ev.causes.iter().any(|&x| x.is_some()) || c.duration >= D_SEASON {
+                s("病んだ麦を刈り入れまでに立ち直らせた", "病んでいた麦が、刈り入れまでに持ち直した")
+            } else {
+                s("空の蔵を麦で満たした", "空だった蔵に、いつの間にか麦が満ちていた")
+            }
+        }
+        (Q_GROWTH, true) => s("畑の麦を枯らした", "畑の麦が一夜で立ち枯れた"),
+        (Q_FEVER, false) if !c.person_level() => s("居すわった流行り病を送り出した", "流行り病が、潮が引くように去った"),
+        (Q_FEVER, false) => Some((format!("{them}の熱を払った"), format!("{them}の熱が、ひと晩で引いた"))),
+        (Q_FEVER, true) if !c.person_level() => s("流行り病を呼び込んだ", "どこからともなく流行り病が入った"),
+        (Q_FEVER, true) => Some((format!("{them}に病を入れた"), format!("{them}が重い病に倒れた"))),
+        (Q_WARMTH, false) if !c.person_level() => s("厳しい冬をやわらげた", "居すわっていた寒さが急にゆるんだ"),
+        (Q_WARMTH, false) => Some((format!("{them}の熱を冷ました"), format!("{them}の熱がすっと下がった"))),
+        (Q_WARMTH, true) if !c.person_level() => s("季節外れの寒さを呼んだ", "季節外れの寒さが居すわった"),
+        (Q_WARMTH, true) => Some((format!("{them}の体から温みを抜いた"), format!("{them}の体が氷のように冷えた"))),
+        (Q_LIFE, false) if info.averted => Some((format!("死にかけていた{them}を引き戻した"), format!("死にかけていた{them}が持ち直した"))),
+        (Q_LIFE, false) => Some((format!("{them}の弱った体を癒やした"), format!("{them}の弱った体が、元に戻った"))),
+        (Q_LIFE, true) if !c.person_level() => Some((format!("{}人の命を吸い取った", kanji(dead.max(1))), format!("{}人がわけもなく衰えて死んだ", kanji(dead.max(1))))),
+        (Q_LIFE, true) if dead > 0 => Some((format!("{them}の命を断った"), format!("{them}が眠るように死んだ"))),
+        (Q_LIFE, true) => Some((format!("{them}の命を細らせた"), format!("{them}が急に弱りはじめた"))),
+        (Q_FIRE, false) => {
+            let f = ev.causes.iter().filter_map(|&x| w.log.get(x)).find(|e| e.kind == EventKind::Fire);
+            match f {
+                Some(f) => Some((format!("燃える{}の家の火を鎮めた", person_ref(w, f.actor, RefStyle::Trade, day)), format!("燃えていた{}の家の火が、ふっと寝入るように消えた", person_ref(w, f.actor, RefStyle::Trade, day)))),
+                None => s("家々に火伏せをかけた", "しばらく火事がひとつも出なかった"),
+            }
+        }
+        (Q_FIRE, true) if c.person_level() && person => {
+            if dead > 0 {
+                Some((format!("{them}の家に火を放ち、{}人を焼き殺した", kanji(dead)), format!("{them}の家から火が出て、{}人が焼け死んだ", kanji(dead))))
+            } else {
+                Some((format!("{them}の家に火を放った"), format!("{them}の家から火が出た")))
+            }
+        }
+        (Q_FIRE, true) => {
+            if dead > 0 {
+                Some((format!("家々に火を放ち、{}人を焼き殺した", kanji(dead)), format!("家々から次々に火が出て、{}人が焼け死んだ", kanji(dead))))
+            } else {
+                s("家々に火を放った", "家々から次々に火が出た")
+            }
+        }
+        (Q_GROUND, true) if !c.person_level() => {
+            if dead > 0 {
+                Some((format!("大地を揺すって家々を崩し、{}人を下敷きにした", kanji(dead)), format!("大地が揺れて家々が崩れ、{}人が下敷きになった", kanji(dead))))
+            } else {
+                s("大地を揺すって家々を崩した", "大地が揺れて家々が崩れた")
+            }
+        }
+        (Q_GROUND, true) => Some((format!("{them}の足もとの地を崩した"), format!("{them}の足もとの地が崩れた"))),
+        (Q_GROUND, false) => s("土地を肥やした", "土がひとりでに肥えた"),
+        (Q_MATTER, _) if c.op == O_CHANGE => {
+            let sub = w.substances.iter().find(|x| x.made == ev.id);
+            let what = sub.map_or("見たこともない塊".to_string(), |x| crate::magic::substance_words(x));
+            Some((format!("見たこともない{what}を生み出した"), format!("見たこともない{what}が、どこからともなく現れた")))
+        }
+        (Q_MATTER, false) => Some((format!("{them}の家の壊れた道具を元どおりにした"), format!("{them}の家の壊れた道具が、いつの間にか直っていた"))),
+        (Q_MATTER, true) => Some((format!("{them}の家の物を消し去った"), format!("{them}の家の物が、いつの間にか消えていた"))),
+        _ => None,
+    }
+}
+
+/// A deed as a chronicle sentence (without 。).
+fn deed_sentence(w: &World, ev: &Event, at: &str) -> String {
+    let info = crate::mage::deed_info(ev);
+    let who = traveller(w, info.persona);
+    match deed_phrase(w, ev) {
+        Some((active, passive)) => {
+            if info.seen {
+                format!("{at}{who}が{active}")
+            } else {
+                format!("{at}{passive}（誰も知らないが、{who}の術だった）")
+            }
+        }
+        None => format!("{at}{who}が、誰にも気づかれずに術をひとつ使った"),
+    }
+}
+
+fn mage_event(w: &World, ev: &Event, at: &str) -> String {
+    use EventKind::*;
+    let day = ev.day;
+    let tr = |p: PersonId| person_ref(w, p, RefStyle::Trade, day);
+    let (a, pt, th) = (ev.actor, ev.patient, ev.third);
+    match ev.kind {
+        Deed => {
+            let s = deed_sentence(w, ev, at);
+            if s.ends_with('）') {
+                s
+            } else {
+                format!("{s}。")
+            }
+        }
+        Recognized => format!("{at}{}が、{}年前に会った{}の顔を見分けた。少しも老いていなかった。", tr(a), kanji(ev.a.max(10)), traveller(w, ev.b.max(0) as u8)),
+        Remembrance => {
+            let f = Feast { event: ev.causes[0], founded: day };
+            let name = if ev.causes[0].is_some() { crate::mage::feast_name(w, ev.place, &f) } else { "記念の日".to_string() };
+            match ev.a {
+                1 if th.is_some() => format!("{at}{}の申し出で、{name}を毎年守ることになった。{}は最後まで渋い顔をしていた。", tr(a), tr(th)),
+                1 => format!("{at}{}の申し出で、{name}を毎年守ることになった。", tr(a)),
+                3 if th.is_some() => format!("{at}{}が、あの日を毎年の{name}にしようと言い出したが、{}らが首を振り、話は立ち消えになった。", tr(a), tr(th)),
+                3 => format!("{at}{}が、あの日を毎年の{name}にしようと言い出したが、話は立ち消えになった。", tr(a)),
+                4 => format!("{at}{name}は、いつしか守られなくなった。"),
+                _ => format!("{at}{}年目の{name}が営まれた。", kanji(ev.b.max(1))),
+            }
+        }
+        Promised => format!("{at}{}が{}に、また来ると約束した。", traveller(w, ev.b.max(0) as u8), tr(pt)),
+        SpellTaught => {
+            let name = crate::magic::FOLK.get(ev.a.max(0) as usize).map_or("言い伝えの所作", |f| f.name);
+            format!("{at}{}が、{}に「{name}」を見せた。", tr(a), traveller(w, ev.b.max(0) as u8))
+        }
+        Suspected => match ev.a {
+            0 => format!("{at}{}が、旅の者を妖しい術を使う者ではないかと疑った。", tr(a)),
+            1 => format!("{at}{}が、旅の者の話を嘘ではないかと疑った。", tr(a)),
+            _ => format!("{at}{}が、旅の者は見ていただけで何もしなかったと恨んだ。", tr(a)),
+        },
+        Confided => format!("{at}旅の者が{}に、自分のことを少しだけ明かした。", tr(pt)),
+        Credit => {
+            if ev.b == 1 {
+                format!("{at}{}が、あれは自分の祈りが通じたのだと言った。", tr(a))
+            } else {
+                format!("{at}{}が、あれは自分の手柄ではないと言った。", tr(a))
+            }
+        }
+        Sojourn => format!("{at}{}がやって来た。", traveller(w, ev.a.max(0) as u8)),
+        Attempt => {
+            let c = crate::magic::Comp::unpack(ev.a);
+            let seen = match crate::magic::Outcome::from_code(ev.b) {
+                crate::magic::Outcome::Collapsed => match c.quantity {
+                    crate::magic::Q_WATER => "空に雲が寄り、すぐにほどけて散った",
+                    crate::magic::Q_FIRE => "火の粉がひとつ宙に浮かび、消えた",
+                    crate::magic::Q_GROUND => "地面がかすかに鳴った",
+                    _ => "あたりの空気が一瞬ゆがみ、元に戻った",
+                },
+                crate::magic::Outcome::Rebound => "旅の者が、何かに胸を突かれたようによろめいた",
+                crate::magic::Outcome::Spilled => "旅の者の手もとから何かがそれていった",
+                _ => "旅の者が何かを唱えたが、何も起こらなかった",
+            };
+            format!("{at}{seen}。")
+        }
+        Experiment => {
+            let who = if pt.is_some() { tr(pt) } else { "近所の者".to_string() };
+            match ev.b {
+                0 => format!("{at}{who}の家の井戸が、わけもなく溢れた。"),
+                1 => format!("{at}{who}の家の物置から火が出た。"),
+                2 => format!("{at}季節外れの霜が畑に降りた。"),
+                3 => format!("{at}畑の隅の草が、一晩で腰の高さまで伸びた。"),
+                5 => format!("{at}{who}が軽い熱を出した。"),
+                6 => format!("{at}{who}の家の鍋が、妙な色に変わった。"),
+                7 => format!("{at}{who}が、その朝のことをまるで覚えていなかった。"),
+                8 => format!("{at}{who}が、旅の者を気味悪がりはじめた。"),
+                9 => format!("{at}{who}の家の壁に、ひびが入った。"),
+                10 => format!("{at}あたりの気が、急に薄くなった。"),
+                _ => format!("{at}旅の者が、何かを試していた。"),
+            }
+        }
+        Matter => {
+            let sub = w.substances.get(ev.a.max(0) as usize);
+            let words = sub.map_or("塊".to_string(), crate::magic::substance_words);
+            let name = sub.map(|s| s.name.clone()).filter(|n| !n.is_empty());
+            let called = name.clone().map_or(format!("その{words}"), |n| format!("「{n}」"));
+            match ev.b {
+                1 => format!("{at}{}が、旅の者の残した{words}を「{}」と呼びはじめた。", tr(a), name.unwrap_or_else(|| "名無し".to_string())),
+                2 => format!("{at}{}が{called}を打って、{}の家の飾りにした。", tr(a), tr(pt)),
+                3 => format!("{at}{}が{called}を打とうとしたが、槌を受けつけなかった。", tr(a)),
+                4 => format!("{at}{}が{called}を見て、ひとかけ銀{}枚の値をつけた。", tr(a), kanji(sub.map_or(1, |s| s.price.max(1)))),
+                5 => format!("{at}{}が、{called}の半分を{}に売った。", tr(pt), tr(a)),
+                _ => format!("{at}{}が、{called}をひとかけ{}に贈った。", tr(a), tr(pt)),
+            }
+        }
+        Pact => format!("{at}旅の者が、ある約定の代価を払った。"),
+        _ => String::new(),
     }
 }

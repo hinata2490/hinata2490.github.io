@@ -1554,7 +1554,7 @@
         y = ys + 0.035;
       } else { y = 0.95; x = lerp(S.shoreX ? S.shoreX(0.95) : x, oppEdge, 0.45); }
       for (var r = 0; r < 6; r++) {
-        var rx = x + rr.range(-0.22, 0.22), ry = y + rr.range(-0.01, 0.03), rw = rr.range(0.03, 0.08), rh = rw * rr.range(0.45, 0.8);
+        var rx = x + rr.range(-0.22, 0.22), ry = y + rr.range(-0.01, 0.03), rw = rr.range(0.04, 0.11) * (kind === 'rocks' ? 1.3 : 1), rh = rw * rr.range(0.45, 0.8);
         var rc = S.snow > 0.5 ? mixc(ink.snowShade, ink.dark, 0.2) : mixc(ink.far, ink.dark, S.dark ? 0.55 : 0.4);
         var pts2 = [rx - rw, ry, rx - rw * 0.8, ry - rh * 0.7, rx - rw * 0.2, ry - rh, rx + rw * 0.6, ry - rh * 0.85, rx + rw, ry - rh * 0.2, rx + rw * 0.9, ry];
         block(g, S, pts2, rc, key, kw);
@@ -1686,8 +1686,8 @@
     var night = S.dark;
     // the glow: two flat washes
     var R = s * (night ? 7 : 3);
-    g.fillStyle = css('#ff8a3a', night ? 0.16 : 0.08); g.beginPath(); g.arc(x, y + s, R, 0, TAU); g.fill();
-    g.fillStyle = css('#ff8a3a', night ? 0.16 : 0.08); g.beginPath(); g.arc(x, y + s, R * 0.5, 0, TAU); g.fill();
+    g.fillStyle = css('#ff8a3a', night ? 0.14 : 0.07); g.beginPath(); g.ellipse(x, y + s * 0.5, R * 0.9, R * 0.5, 0, 0, TAU); g.fill();
+    g.fillStyle = css('#ff8a3a', night ? 0.16 : 0.08); g.beginPath(); g.ellipse(x, y + s * 0.5, R * 0.45, R * 0.3, 0, 0, TAU); g.fill();
     // a column of smoke, leaning with the wind
     var sc = night ? mixc(ink.skyMid, ink.haze, 0.3) : mixc(ink.dark, ink.haze, 0.5), lit = mixc('#ff8a3a', sc, 0.5);
     for (var k = 15; k >= 0; k--) {
