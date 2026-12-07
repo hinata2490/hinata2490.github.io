@@ -89,7 +89,7 @@ impl Session {
             "ping" => return json!({ "ok": true, "kernel": "utakata", "api": API_VERSION }),
             "new" => self.cmd_new(req),
             "load" => self.cmd_load(req),
-            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" | "persona" | "grimoire" | "magic" | "compose" | "cast" | "study" | "analyse" | "notebook" | "save_working" | "talk" | "say" => match self.world.as_mut() {
+            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" | "persona" | "grimoire" | "magic" | "compose" | "cast" | "study" | "analyse" | "notebook" | "save_working" | "talk" | "say" | "pray" | "accept" | "dwell" | "mages" => match self.world.as_mut() {
                 None => Err("no world yet: send {\"cmd\":\"new\",\"seed\":1} first".to_string()),
                 Some(w) => match cmd {
                     "step" => cmd_step(w, req),
@@ -120,6 +120,10 @@ impl Session {
                     "save_working" => cmd_save_working(w, req),
                     "talk" => cmd_talk(w, req),
                     "say" => cmd_say(w, req),
+                    "pray" => cmd_pray(w, req),
+                    "accept" => cmd_accept(w, req),
+                    "dwell" => cmd_dwell(w, req),
+                    "mages" => cmd_mages(w, req),
                     _ => cmd_graveyard(w, req),
                 },
             },
@@ -387,11 +391,18 @@ fn event_row(w: &World, ev: &Event) -> Value {
 
 fn player_json(w: &World) -> Value {
     let loc = w.player.loc;
+    let kin: Vec<Value> = w.player.kin.iter().filter(|k| k.1.ix() < w.persons.len()).map(|&(r, p)| json!({ "role": crate::folk::KIN_ROLES.get(r as usize).copied().unwrap_or(""), "id": p.0, "name": n::full_name(w, p), "alive": w.p(p).died.is_none(), "home": w.p(p).home.0 })).collect();
     json!({
         "settlement": loc.0,
         "name": n::sname(w, loc),
         "arrived": w.player.arrived,
         "days_here": w.day - w.player.arrived,
+        "folk": "エルフ",
+        "years": (w.day - w.player.born) / DAYS_PER_YEAR,
+        "born_in": if w.player.born_in.is_some() { json!({ "id": w.player.born_in.0, "name": n::sname(w, w.player.born_in) }) } else { Value::Null },
+        "kin": kin,
+        "dwelling": crate::dwell::ROLES.get(w.player.dwelling as usize).map_or("none", |r| r.0),
+        "courts": w.player.pursuits.iter().map(|p| json!({ "realm": p.realm.0, "realm_name": w.realms[p.realm.ix()].name, "stage": crate::gift::PURSUIT[p.stage.min(5) as usize] })).collect::<Vec<_>>(),
     })
 }
 
@@ -578,7 +589,13 @@ fn cmd_settlement(w: &World, req: &Value) -> Result<Value, String> {
     }
     let neighbours: Vec<Value> = w.neighbours(s).into_iter().map(|(o, d)| json!({ "id": o.0, "name": n::sname(w, o), "days": d })).collect();
     let realm = &w.realms[st.realm.0 as usize % w.realms.len().max(1)];
+    let magic_here = json!({
+        "practitioners": crate::gift::practitioners(w, s).iter().map(|&p| mage_row(w, p, false)).collect::<Vec<_>>(),
+        "shrine": crate::powers::power_at(w, s).map(|k| json!({ "name": w.powers[k as usize].name, "domain": crate::powers::DOMAINS[w.powers[k as usize].domain as usize].1 })),
+        "folk": crate::folk::FOLKS[crate::folk::folk_of_culture(st.culture) as usize],
+    });
     Ok(json!({
+        "magic": magic_here,
         "id": s.0,
         "name": n::settle_name(st),
         "long_name": n::sname_long(w, s),
@@ -1099,7 +1116,7 @@ fn how_arg(req: &Value) -> Result<How, String> {
         None => 1,
         Some(k) => mage::slot_from_key(k).ok_or("slot: morning, midday, evening or night")?,
     };
-    Ok(How { venue, slot, send_away: req.get("send_away").and_then(Value::as_bool).unwrap_or(false), proxy: req.get("proxy").and_then(Value::as_bool).unwrap_or(false) })
+    Ok(How { venue, slot, send_away: req.get("send_away").and_then(Value::as_bool).unwrap_or(false), proxy: req.get("proxy").and_then(Value::as_bool).unwrap_or(false), hide: match req.get("hide").and_then(Value::as_str) { None => 0, Some(k) => magic::HIDES.iter().position(|h| h.0 == k).ok_or("hide: none, land or slow")? as u8 } })
 }
 
 fn effects_json(w: &World, e: &magic::Effects) -> Value {
@@ -1117,13 +1134,15 @@ fn sense_text(s: u8) -> &'static str {
     }
 }
 
-fn mana_words(x: i32) -> &'static str {
-    match x {
-        0 => "まったく要らない",
-        1..=1499 => "わずかで足りる",
-        1500..=7999 => "いくらか要る",
-        8000..=29999 => "かなり要る",
-        30000..=79999 => "ごっそり要る",
+/// The cost as the traveller feels it: against their own vessel (per ten thousand).
+fn mana_words(w: &World, x: i32) -> &'static str {
+    let r = x as i64 * 10_000 / w.player.mana_max.max(1) as i64;
+    match r {
+        _ if x <= 0 => "まったく要らない",
+        0..=29 => "わずかで足りる",
+        30..=159 => "いくらか要る",
+        160..=599 => "かなり要る",
+        600..=1599 => "ごっそり要る",
         _ => "とてつもなく要る",
     }
 }
@@ -1141,7 +1160,7 @@ fn cmd_compose(w: &World, req: &Value) -> Result<Value, String> {
             "sense": SENSES[x.sense.min(3) as usize],
             "text": sense_text(x.sense),
             "cost": x.cost,
-            "cost_words": mana_words(x.cost),
+            "cost_words": mana_words(w, x.cost),
             "from_self": x.from_self,
             "from_land": x.from_land,
         },
@@ -1289,4 +1308,85 @@ fn cmd_say(w: &mut World, req: &Value) -> Result<Value, String> {
     let k = req.get("choice").and_then(Value::as_str).ok_or("say needs \"choice\"")?;
     let s = talk::say(w, k)?;
     Ok(said_json(w, &s))
+}
+
+
+// ----- the world with magic in it -------------------------------------------------------------------
+
+/// A practitioner as the place knows them (omniscient adds the gift itself).
+fn mage_row(w: &World, p: PersonId, omni: bool) -> Value {
+    let g = crate::gift::gift(w, p);
+    let mut r = json!({
+        "id": p.0,
+        "name": n::full_name(w, p),
+        "age": w.age(p),
+        "role": g.map_or("", |g| crate::gift::role_name(g.role)),
+        "folk": crate::folk::FOLKS[w.p(p).folk.min(1) as usize],
+        "workings": g.map(|g| g.known.iter().map(|&k| crate::gift::working_name(w, k)).collect::<Vec<_>>()).unwrap_or_default(),
+    });
+    if omni {
+        if let Some(g) = g {
+            r["omniscient"] = json!({ "talent": g.talent, "sight": g.sight, "vessel": g.vessel, "mana": g.mana, "understanding": g.understanding, "master": if g.master.is_some() { json!(g.master.0) } else { Value::Null } });
+        }
+    }
+    r
+}
+
+fn cmd_mages(w: &World, req: &Value) -> Result<Value, String> {
+    let omni = req.get("omniscient").and_then(Value::as_bool).unwrap_or(false);
+    let s = match opt_int(req, "settlement")? {
+        Some(x) => settle_arg(w, x)?,
+        None => w.player.loc,
+    };
+    let mut out = json!({
+        "settlement": s.0,
+        "name": n::sname(w, s),
+        "practitioners": crate::gift::practitioners(w, s).iter().map(|&p| mage_row(w, p, omni)).collect::<Vec<_>>(),
+        "land_words": magic::land_words(w, s),
+    });
+    if omni {
+        out["omniscient"] = json!({
+            "land": { "mana": w.s(s).mana, "base": w.s(s).mana_base, "fill": crate::mana::fill(w, s), "spring": w.s(s).spring, "class": w.s(s).land },
+            "power": crate::powers::power_at(w, s).map(|k| { let p = &w.powers[k as usize]; json!({ "name": p.name, "domain": crate::powers::DOMAINS[p.domain as usize].0, "temper": crate::powers::TEMPERS[p.temper as usize].0, "store": p.store, "strength": crate::powers::strength(w, k), "held_until": p.held_until, "favour": p.favour }) }),
+            "workings": w.workings.iter().enumerate().map(|(i, k)| json!({ "id": i, "name": k.name, "knowers": crate::gift::knowers(w, i as u16).len(), "lost": k.lost })).collect::<Vec<_>>(),
+        });
+    }
+    Ok(out)
+}
+
+fn cmd_pray(w: &mut World, req: &Value) -> Result<Value, String> {
+    if w.player.travelling.is_some() {
+        return Err("on the road".into());
+    }
+    let key = req.get("ask").and_then(Value::as_str).ok_or("ask: rain, harvest, warmth, healing or ground")?;
+    let ask = crate::powers::ask_by_key(key).ok_or("ask: rain, harvest, warmth, healing or ground")?;
+    let target = match opt_int(req, "target")? {
+        Some(t) => PersonId(t as u32),
+        None => PersonId::NONE,
+    };
+    let here = w.player.loc;
+    let r = crate::powers::pray(w, crate::mage::PLAYER, here, ask, target, EventId::NONE);
+    let ev = &w.log.events[r.event.ix()];
+    let mut out = json!({ "event": r.event.0, "text": n::render_event(w, ev), "day": w.day });
+    if let Some(i) = r.offer {
+        out["offer"] = json!({ "index": i, "words": crate::powers::terms_text(w, i) });
+    }
+    Ok(out)
+}
+
+fn cmd_accept(w: &mut World, req: &Value) -> Result<Value, String> {
+    let i = need_int(req, "index")? as usize;
+    crate::powers::accept(w, i)?;
+    Ok(json!({ "index": i, "held": w.player.dispensations.iter().filter(|d| d.state == 1).count() }))
+}
+
+fn cmd_dwell(w: &mut World, req: &Value) -> Result<Value, String> {
+    let key = req.get("role").and_then(Value::as_str).ok_or("role: practice, study, teach or neighbour")?;
+    let role = crate::dwell::role_by_key(key).filter(|&r| r > 0).ok_or("role: practice, study, teach or neighbour")?;
+    let days = opt_int(req, "days")?.unwrap_or(360) as i32;
+    let here = w.player.loc;
+    let r = crate::dwell::dwell(w, role, days)?;
+    let lines: Vec<Value> = r.events.iter().map(|&e| { let ev = &w.log.events[e.ix()]; json!({ "event": e.0, "date": n::date_text(ev.day), "text": n::render_event(w, ev) }) }).collect();
+    let (news, omitted) = cap_news(scene::news_between(w, here, r.from, r.to));
+    Ok(json!({ "role": key, "from": r.from, "to": r.to, "date": n::date_text(w.day), "yours": lines, "news": news, "omitted": omitted }))
 }

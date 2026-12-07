@@ -475,6 +475,41 @@ pub struct Person {
     /// Events a working took out of this person's memory.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forgot: Vec<EventId>,
+    /// The people they belong to (`folk::FOLKS`: 0 human, 1 elf).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub folk: u8,
+    /// A gift for magic worth speaking of (most people have none: see `gift`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gift: Option<Box<Gift>>,
+}
+
+fn is_zero_u8(x: &u8) -> bool {
+    *x == 0
+}
+
+/// A person's gift for magic, on the three axes: the vessel (how much mana
+/// they hold), perception (how finely they sense it), understanding (what
+/// they have learned of it). Mana is counted in hundredths of a unit
+/// (`mana::UNIT`): one unit is what a village healer holds when full.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gift {
+    /// Inborn talent score 0..=100 (heritable; the vessel it can grow to follows from it).
+    pub talent: u8,
+    /// Perception 0..=100: nearly all inborn.
+    pub sight: u8,
+    /// The vessel now (it grows with training, most in childhood) and what is in it.
+    pub vessel: i32,
+    pub mana: i32,
+    /// Understanding in points (level = points / 1000), from practice and teaching.
+    pub understanding: u16,
+    /// What they do with it (`gift::ROLES`).
+    pub role: u8,
+    /// Who taught them (NONE: nobody, or self-taught).
+    pub master: PersonId,
+    /// Day training began (0: never trained).
+    pub trained: Day,
+    /// Workings they know (indices into `World::workings`).
+    pub known: Vec<u16>,
 }
 
 /// What one person remembers of the player: the face, the name they were
@@ -610,7 +645,7 @@ pub struct LawParams {
     pub grip: u32,
     /// Permille of the caster's most that comes back each day.
     pub regen_self: u16,
-    /// Permille of the land's own level that comes back each day.
+    /// Permille of the land's own level that comes back each month.
     pub regen_land: u16,
     /// Permille of the land's mana one working may draw.
     pub draw: u16,
@@ -715,6 +750,17 @@ impl Person {
     }
     #[inline]
     pub fn age_on(&self, day: Day) -> i32 {
+        // the stage of life: for an elf, not the years lived (`folk`)
+        let y = (day - self.born).max(0) / 360;
+        if self.folk == 0 {
+            y
+        } else {
+            crate::folk::stage(self.folk, y)
+        }
+    }
+    /// Years actually lived (differs from `age_on` for elves).
+    #[inline]
+    pub fn years_on(&self, day: Day) -> i32 {
         (day - self.born).max(0) / 360
     }
 }
@@ -870,6 +916,84 @@ pub struct Settlement {
     /// The last house fire here (event), so that someone present the same day can fight it.
     #[serde(default, skip_serializing_if = "eid_is_none")]
     pub fire_event: EventId,
+    /// What kind of land it is for mana (`mana::LAND_CLASSES`: 0 thin, 1 ordinary, 2 dense, 3 a spring).
+    #[serde(default)]
+    pub land: u8,
+    /// Health of the spring the land's mana wells from, permille (drained to nothing, it is hurt).
+    #[serde(default = "full_spring")]
+    pub spring: u16,
+    /// The day the spring was last hurt, and how (0 none, 1 a battle before the founding, 2 drawn dry).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wound: Day,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub wound_how: u8,
+    /// The `SpringHurt` event of the last time it was drawn dry.
+    #[serde(default, skip_serializing_if = "eid_is_none")]
+    pub wound_event: EventId,
+    /// The power behind this place's shrine (index into `World::powers`; NONE_POWER: none).
+    #[serde(default = "no_power")]
+    pub power: u16,
+    /// The land's fullness (permille) when the place last took stock of it (`mana::daily`).
+    #[serde(default = "full_spring")]
+    pub seen_fill: u16,
+}
+
+fn full_spring() -> u16 {
+    1000
+}
+
+pub const NONE_POWER: u16 = u16::MAX;
+
+fn no_power() -> u16 {
+    NONE_POWER
+}
+
+/// A named working that people know and hand on: someone's trouble, fossilised.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Working {
+    pub name: String,
+    pub comp: Comp,
+    /// Index into `gift::CRAFT` for those the world began with (-1: made or copied since).
+    pub craft: i32,
+    /// The event it was first done in (or copied from), and by whom.
+    pub event: EventId,
+    pub by: PersonId,
+    /// Day the last one who knew it died (0: someone still knows it).
+    pub lost: Day,
+}
+
+/// Something behind a shrine: a power with a domain, a temper and a store of mana.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Power {
+    pub name: String,
+    /// Domain (`powers::DOMAINS`).
+    pub domain: u8,
+    /// Temper (`powers::TEMPERS`): how it takes what is brought and asked.
+    pub temper: u8,
+    /// Mana it holds (centi-units), fed by festivals and its land.
+    pub store: i32,
+    /// Its seat.
+    pub seat: SettleId,
+    /// Whether something above it holds it back this year (omniscient: no one below knows).
+    pub held_until: Day,
+    /// Day it last answered, and last refused, a prayer.
+    pub answered: Day,
+    /// Favour toward the traveller, -100..=100.
+    pub favour: i8,
+}
+
+/// What peers have made of the traveller's degree, and what follows from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pursuit {
+    /// The realm whose court took notice.
+    pub realm: RealmId,
+    /// 0 word reached the court, 1 summoned, 2 an offer of marriage, 3 envy, 4 an attempt on the traveller's life, 5 settled.
+    pub stage: u8,
+    pub next: Day,
+    /// The court mage behind it.
+    pub by: PersonId,
+    /// The event that set it going (the peer's notice).
+    pub cause: EventId,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -885,6 +1009,9 @@ pub struct Realm {
     pub id: RealmId,
     pub name: String,
     pub capital: SettleId,
+    /// Mana the court has gathered and keeps (stones and stores), centi-units.
+    #[serde(default)]
+    pub store: i32,
 }
 
 /// Name stock of one culture, generated at world creation.
@@ -957,12 +1084,36 @@ pub struct Player {
     /// Scenes played: (scene id, the speaker, where, day).
     #[serde(default)]
     pub played: Vec<(String, PersonId, SettleId, Day)>,
+    /// Where the player was born (the elf settlement) and the day (long before the founding).
+    #[serde(default)]
+    pub born_in: SettleId,
+    #[serde(default)]
+    pub born: Day,
+    /// The house the player was born into, and kin by role (`folk::KIN_ROLES`, person).
+    #[serde(default)]
+    pub house: u16,
+    #[serde(default)]
+    pub kin: Vec<(u8, PersonId)>,
+    /// Perception of mana (0..=100): the player feels it thread by thread.
+    #[serde(default)]
+    pub sight: u8,
+    /// What courts have made of the traveller.
+    #[serde(default)]
+    pub pursuits: Vec<Pursuit>,
+    /// What the player is doing in a long stay (`dwell::ROLES`), and since when (0: just passing through).
+    #[serde(default)]
+    pub dwelling: u8,
+    #[serde(default)]
+    pub dwelling_since: Day,
+    /// The day the traveller last left their own people (before play: from `folk::place_kin`).
+    #[serde(default)]
+    pub left_home: Day,
 }
 
 impl Player {
     /// Standing in `loc` from `day`, as nobody in particular.
     pub fn at(loc: SettleId, day: Day) -> Player {
-        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, grasp: Grasp::default(), grimoire: Vec::new(), insights: Vec::new(), mana: 0, mana_max: 0, theory: LawParams::default(), theory_local: Vec::new(), notebook: Vec::new(), dispensations: Vec::new(), stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new() }
+        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, grasp: Grasp::default(), grimoire: Vec::new(), insights: Vec::new(), mana: 0, mana_max: 0, theory: LawParams::default(), theory_local: Vec::new(), notebook: Vec::new(), dispensations: Vec::new(), stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new(), born_in: SettleId::NONE, born: 0, house: 0, kin: Vec::new(), sight: 0, pursuits: Vec::new(), dwelling: 0, dwelling_since: 0, left_home: 0 }
     }
 }
 

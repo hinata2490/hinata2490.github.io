@@ -130,8 +130,12 @@ pub fn random_traits(rng: &mut Rng) -> Traits {
 pub fn life_tick(w: &mut World, pid: PersonId) {
     let day = w.day;
     let age_days = day - w.p(pid).born;
-    let age = age_days / DAYS_PER_YEAR;
+    let age = w.p(pid).age_on(day);
     milestones(w, pid, age, age_days);
+    // an elf's year comes slower (`folk`): every hazard and turn per day scaled
+    let folk = w.p(pid).folk;
+    let pace = crate::folk::pace(folk, age);
+    let per = |rate: u64| rate * pace / 1000 / TICKS_PER_YEAR;
 
     let p = w.p(pid);
     let st = w.s(p.home);
@@ -144,7 +148,7 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
 
     // 1. Sudden death by accident: rare, the one fate without warning.
     if !matches!(p.health, Health::Ill { .. } | Health::Bedridden { .. }) {
-        edge += accident_rate(p, age) / TICKS_PER_YEAR;
+        edge += per(accident_rate(p, age));
         if roll < edge {
             accident(w, pid);
             return;
@@ -174,7 +178,8 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
     }
     // the fever takes whom it finds, whatever their age
     let fever = if plague { PLAGUE_ONSET * [8, 11, 15][virulence(w, p.home) as usize - 1] / 10 } else { 0 };
-    edge += (onset + fever) / TICKS_PER_YEAR;
+    let fever = if folk == 0 { fever } else { fever / 3 };
+    edge += per(onset) + fever / TICKS_PER_YEAR;
     if roll < edge {
         let by_fever = plague && roll >= edge - fever / TICKS_PER_YEAR;
         fall_ill(w, pid, age, shortage, hard_winter && exposed, by_fever);
@@ -189,7 +194,7 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
     if shortage || hard_winter {
         decline = decline * 13 / 10;
     }
-    edge += decline / TICKS_PER_YEAR;
+    edge += per(decline);
     if roll < edge {
         begin_to_fail(w, pid, age);
         return;
@@ -208,7 +213,7 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
                 _ => 350_000,
             }
         };
-        edge += rate / TICKS_PER_YEAR;
+        edge += per(rate);
         if roll < edge {
             seek_partner(w, pid);
             return;
@@ -232,7 +237,7 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
             if shortage {
                 rate /= 2;
             }
-            edge += rate / TICKS_PER_YEAR;
+            edge += per(rate) * crate::folk::fertility(folk) / 1000;
             if roll < edge {
                 conceive(w, pid, age);
                 return;
@@ -244,7 +249,7 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
     if p.sex == Sex::Male && p.spouse.is_some() {
         let hh = w.h(p.household);
         if hh.head != pid && hh.head != p.spouse {
-            edge += 100_000 / TICKS_PER_YEAR;
+            edge += per(100_000);
             if roll < edge {
                 let head = w.p(hh.head);
                 let mut heirs: Vec<PersonId> = head.children.iter().copied().filter(|&c| w.present(c) && w.p(c).household == hh.id).collect();
@@ -259,7 +264,7 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
     }
 
     // 7. Moving on: crowding and shortage push, room elsewhere pulls.
-    if (16..=45).contains(&age) && p.betrothed.is_none() && p.pregnancy.is_none() {
+    if folk == 0 && (16..=45).contains(&age) && p.betrothed.is_none() && p.pregnancy.is_none() {
         let hh = w.h(p.household);
         let alone = hh.members.len() == 1;
         let pr = economy::pressure(w, p.home);
@@ -613,6 +618,11 @@ fn fall_ill(w: &mut World, pid: PersonId, age: i32, shortage: bool, cold: bool, 
     let onset = w.commit(ev);
     w.pm(pid).health = Health::Ill { since: day, severity, cause, outcome, outcome_day: day + length, onset, was_frail };
     w.schedule(day + length, Scheduled::IllnessEnds(pid));
+    // the healer of the place goes to the gravely ill
+    crate::gift::on_illness(w, pid, onset);
+    if !w.present(pid) || !matches!(w.p(pid).health, Health::Ill { .. }) {
+        return;
+    }
     // A house laid low: when the one who keeps it going is gravely ill, or
     // few hands are left to nurse, a neighbour may come to help.
     let hh = w.h(w.p(pid).household);
@@ -656,7 +666,10 @@ pub fn illness_ends(w: &mut World, pid: PersonId) {
             let left_frail = outcome == Outcome::RecoverFrail;
             // a healer of the place who sat by a grave illness is remembered for it
             let mut healer = PersonId::NONE;
-            if severity >= 2 && day - since >= 10 {
+            // one who worked over them in this illness
+            if let Some(h) = w.p(pid).life.iter().rev().take(12).map(|&e| &w.log.events[e.ix()]).find(|e| e.kind == EventKind::Working && e.patient == pid && e.id > onset && e.b & 7 == 0).map(|e| e.actor) {
+                healer = h;
+            } else if severity >= 2 && day - since >= 10 {
                 let mut rng = Rng::keyed(w.seed, pid.0 as u64, day as i64, P::HEALER);
                 let hs: Vec<PersonId> = w.s(home).residents.iter().copied().filter(|&r| r != pid && w.p(r).occupation == Occupation::Healer && w.p(r).household != w.p(pid).household).collect();
                 if let Some(&h) = rng.pick(&hs) {
@@ -920,7 +933,7 @@ fn seek_partner(w: &mut World, pid: PersonId) {
     let mut best: [(i32, PersonId); 3] = [(i32::MIN, PersonId::NONE); 3];
     for &c in &w.s(place).residents {
         let q = w.p(c);
-        if q.sex == p.sex {
+        if q.sex == p.sex || q.folk != p.folk {
             continue;
         }
         let qage = q.age_on(day);

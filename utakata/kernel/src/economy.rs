@@ -444,7 +444,11 @@ fn harvest(w: &mut World, s: SettleId) {
     let mut rng = Rng::keyed(w.seed, s.0 as u64, year as i64, P::HARVEST_NOISE);
     let st = w.s(s);
     let pop = st.residents.len() as i32;
-    let quality = quality_of(st.weather) + rng.range(-50, 50);
+    // drained land yields less; rich land a little more (`mana`)
+    let factor = crate::mana::harvest_factor(w, s);
+    let quality = (quality_of(st.weather) + rng.range(-50, 50)) * factor / 1000;
+    // a harvest the drained land took from (the reason says so; the fields show it)
+    let reason = if factor < 950 { Reason::Magic } else { Reason::Weather };
     let (have, _) = trade_counts(w, s);
     let farmers = have[Occupation::Farmer as usize];
     let workable = (st.plots_total as i32).min(farmers * PLOTS_PER_FARMER) as i64;
@@ -474,7 +478,7 @@ fn harvest(w: &mut World, s: SettleId) {
         let days = w.travel_days[s.ix()][market.ix()] as i64;
         w.sm(market).food += (share * (100 - LOSS_PER_DAY as i64 * days) / 100) as i32;
     }
-    let ev = w.ev(EventKind::Harvest, s).sig(sig).a(quality).b(((farm + wild) / 10) as i32).cause(weather_event).reason(Reason::Weather);
+    let ev = w.ev(EventKind::Harvest, s).sig(sig).a(quality).b(((farm + wild) / 10) as i32).cause(weather_event).reason(reason);
     let id = w.commit(ev);
     let st = w.sm(s);
     st.last_harvest = id;
@@ -652,6 +656,20 @@ pub fn weather_shows(w: &mut World, s: SettleId) {
     let ev = w.ev(kind, s).sig(3).reason(Reason::Weather);
     let id = w.commit(ev);
     w.sm(s).weather_event = id;
+    // the weather-reader works the sky; failing that, the keeper prays
+    let before = w.s(s).weather;
+    crate::gift::on_weather(w, s, id);
+    if w.s(s).weather == before && matches!(before, Weather::Drought | Weather::Blight | Weather::Frost) {
+        let keeper = w.s(s).residents.iter().copied().find(|&p| w.p(p).occupation == Occupation::ShrineKeeper && w.p(p).health.is_up());
+        if let Some(k) = keeper {
+            let ask = match before {
+                Weather::Drought => 0,
+                Weather::Frost => 2,
+                _ => 1,
+            };
+            crate::powers::pray(w, k, s, ask, PersonId::NONE, id);
+        }
+    }
 }
 
 pub fn winter_bites(w: &mut World, s: SettleId) {
@@ -683,6 +701,7 @@ pub fn fire(w: &mut World, s: SettleId) {
     let ev = w.ev(EventKind::Fire, s).sig(3).actor(head).a(loss).b(h.0 as i32).reason(Reason::Chance);
     let burned = w.commit(ev);
     w.sm(s).fire_event = burned;
+    crate::gift::on_fire(w, s, burned);
     // a neighbour takes the burnt-out family in hand
     if w.present(head) {
         if let Some(helper) = mind::pick_helper(w, head) {

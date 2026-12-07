@@ -75,6 +75,25 @@ pub enum Cond {
     /// The deed the scene is about did harm / did not.
     Harmful,
     Kindly,
+    /// The traveller came here less than a year ago (this stay).
+    Newcomer,
+    /// The traveller has lived here a year or more (this stay): a neighbour now.
+    Settled,
+    /// The place's healer worked over the sick one in this illness, and they are still ill.
+    HealerTried,
+    /// The traveller has not stayed here before (and no one has recognised them here today).
+    FirstVisit,
+    /// The speaker saw the deed done / worked out who did it without seeing.
+    SawIt,
+    Inferred,
+    /// A practitioner who read the traveller's working for what it was (`Noticed`), lately.
+    Peer,
+    /// The traveller's own kin or old friend among the elves (`Player::kin`).
+    Kin,
+    /// A shrine keeper who prayed lately; and whether it was answered.
+    KeeperPrayed,
+    PrayerAnswered,
+    PrayerUnanswered,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +131,8 @@ pub enum Act {
     Watch,
     /// The house gives what little it can.
     Gift,
+    /// The traveller offers to treat the sick one (a healing working, offered to the client).
+    OfferHeal,
 }
 
 pub struct Line {
@@ -175,6 +196,44 @@ pub const SCENES: &[SceneDef] = &[
                     reply: &[l(Bold, "{name}はゆっくり立ち上がった。あなたの顔をしばらく見つめ、それから何も言わずに背を向けた。肩が震えていた。"), l(Any, "{name}は、聞き違いかというようにあなたを見た。それから顔色が変わり、声も出さずに後ずさった。")],
                     next: "",
                 },
+            ],
+        }],
+    },
+    // ---- the traveller's own people, in the old forest
+    SceneDef {
+        id: "kin",
+        when: &[Kin],
+        beats: &[Beat {
+            id: "open",
+            lines: &[l(Any, "{kin_open}")],
+            choices: &[
+                Choice { key: "home", text: "ただいま", gate: &[], acts: &[Regard(6)], reply: &[l(Any, "{kin_home}")], next: "news" },
+                Choice { key: "ask", text: "みんなは、変わりないか", gate: &[], acts: &[Regard(3)], reply: &[], next: "news" },
+                Choice { key: "passing", text: "通りがかっただけだ。また出る", gate: &[], acts: &[Regard(-4)], reply: &[l(Any, "「そう。いつもそうね」{name}は、それ以上何も言わなかった。"), l(Elder, "「そうか」{name}は、それだけ言った。"), l(Child, "「もう行っちゃうの」{name}は、口をとがらせた。")], next: "" },
+            ],
+        }, Beat {
+            id: "news",
+            lines: &[l(Any, "「{kin_news}」")],
+            choices: &[Choice { key: "leave", text: "（うなずく）", gate: &[], acts: &[], reply: &[], next: "" }],
+        }],
+    },
+    // ---- a practitioner who read the traveller's working for what it was
+    SceneDef {
+        id: "peer",
+        when: &[Peer],
+        beats: &[Beat {
+            id: "open",
+            lines: &[
+                l(Elder, "{name}は、あなたが一人になるのを待っていたようだった。「{peer_deed}。……わしも四十年この仕事をしてきたが、あれだけのことをすれば、ふつうは土地がひと月は痩せる。なのに、土地はほとんど減っとらん。あんた、どこから汲んだ」"),
+                l(Bold, "{name}は、あなたの前に立った。「{peer_deed}。あれ、あんただろう。……汲んだ跡がない。{i}にだって、それくらいは分かる」"),
+                l(Child, "{name}が、あなたの袖を引いた。「ねえ。{peer_deed}でしょ。あのとき、地面の下がちっとも動かなかった。ほかの人がやると、ぐうって引っぱられるのに」"),
+                l(Young, "{name}は、あなたのそばに来て、声を落とした。「{peer_deed}。……あれ、あんただろう。{i}、少しだけ分かるんだ。土地から汲んだ跡が、ほとんどなかった」"),
+                l(Any, "{name}は、あなたの手もとをじっと見ていた。「{peer_deed}。……あんたの術は、汲み方が妙に少ない。{i}も、少しは心得があるんでね」"),
+            ],
+            choices: &[
+                Choice { key: "rich", text: "この土地が豊かなんだろう", gate: &[], acts: &[Regard(-2)], reply: &[l(Any, "「……そういうことにしておくよ」{name}は、納得していない顔をした。")], next: "" },
+                Choice { key: "vessel", text: "器が大きいだけだ", gate: &[], acts: &[Confide, Awe(30), Fear(10)], reply: &[l(Any, "{name}は息をのんだ。「器が……。それだけで、あれを？ ……宮廷の魔法使いでも、ひと月寝こむぞ」")], next: "" },
+                Choice { key: "told", text: "このことを、誰かに話したか", gate: &[], acts: &[], reply: &[l(Any, "「{told_to}」")], next: "" },
             ],
         }],
     },
@@ -243,9 +302,14 @@ pub const SCENES: &[SceneDef] = &[
         beats: &[Beat {
             id: "open",
             lines: &[
-                lw(Any, &[KnowsYou], "{name}が戸口に立って、あなたを待っていた。「{deed}。……あんただってことは、うちの者は皆知ってる。礼を言わせておくれ」"),
+                lw(Any, &[SawIt], "{name}が戸口に立って、あなたを待っていた。「{deed}。……あの晩、{i}は見てたんだよ。礼を言わせておくれ」"),
+                lw(Elder, &[SawIt], "{name}は、あなたの手を両手で包んだ。「{deed}。この目で見た。……長生きはするもんだね」"),
+                lw(Any, &[Inferred], "{name}が戸口に立って、あなたを待っていた。「{deed}。あんたが来た日からだ。……あんたなんだろう？ 違うなら、それでもいい」"),
+                lw(Timid, &[Inferred], "{name}は、あなたの前で何度か口を開きかけた。「{deed}。……あの、間違ってたらごめんなさい。旅の人が、何かしてくれたんじゃないかって」"),
                 lw(Child, &[], "{name}が駆けてきた。「ねえ、聞いた？ {deed}。祠の神さまのおかげなんだって」"),
                 l(Any, "{name}は、あなたを見ると顔をほころばせた。「不思議なこともあるもんだね。{deed}。祠にお礼を上げてきたところさ」"),
+                l(Any, "{name}は、洗い物の手を止めて言った。「聞いておくれよ、旅の人。{deed}。うちじゃ、まだ皆で首をかしげてるんだ」"),
+                l(Elder, "{name}は日だまりで、あなたを手招きした。「{deed}。わしの歳になっても、こんなことは初めてだ」"),
             ],
             choices: &[
                 Choice { key: "glad", text: "それはよかった", gate: &[], acts: &[Regard(5)], reply: &[l(Any, "「よかったよ。本当に」{name}は、何度もうなずいた。")], next: "" },
@@ -279,9 +343,11 @@ pub const SCENES: &[SceneDef] = &[
             id: "open",
             lines: &[
                 lw(Elder, &[Harmful], "{name}は、子どもらを炉端に寄せて、低い声で話していた。「――{told}。……忘れるんじゃないよ」そして、あなたに気づいて口をつぐんだ。「……旅の人か。この{kind}の昔の話さ」"),
-                lw(Any, &[Harmful], "{name}は、あなたが{place}は初めてだと知ると、声を落とした。「この{kind}じゃ、よそから来た人には一度は話すことにしてるんだ。{told}」"),
+                lw(Any, &[Harmful], "{name}は、炉の火を見ながら、低い声で言った。「この{kind}には、子どもらに必ず聞かせる話がある。{told}」"),
+                lw(Any, &[Harmful, FirstVisit], "{name}は、あなたが{place}は初めてだと知ると、声を落とした。「この{kind}じゃ、よそから来た人には一度は話すことにしてるんだ。{told}」"),
                 lw(Elder, &[Kindly], "{name}は、焚き火の向こうで若い者たちに話して聞かせていた。「――{told}」そして、あなたに気づいて手招きした。「旅の人も聞いていきな。この{kind}の昔話さ」"),
-                lw(Any, &[Kindly], "{name}は、あなたが{place}は初めてだと知ると、得意げに言った。「この{kind}には、こんな話があるんだ。{told}」"),
+                lw(Any, &[Kindly], "{name}は、聞いてくれる人を見つけたという顔で寄ってきた。「この{kind}には、こんな話があるんだ。{told}」"),
+                lw(Any, &[Kindly, FirstVisit], "{name}は、あなたが{place}は初めてだと知ると、得意げに言った。「この{kind}には、こんな話があるんだ。{told}」"),
             ],
             choices: &[
                 Choice { key: "correct", text: "本当は、そうではなかった", gate: &[], acts: &[Suspect(1), Regard(-6)], reply: &[lw(Elder, &[Harmful], "「よそ者に何が分かる。あの日のことは、この{kind}の者なら誰でも親から聞かされてるんだ」{name}の声は震えていた。"), l(Elder, "「何を言う。わしの爺さまが、この目で見たと言っておったんだ」{name}はむっとして、火に薪をくべた。"), l(Any, "{name}は鼻で笑った。「見てきたようなことを言うね。よそ者が」")], next: "" },
@@ -328,25 +394,57 @@ pub const SCENES: &[SceneDef] = &[
         beats: &[Beat {
             id: "open",
             lines: &[
-                lw(Elder, &[HasSick], "{name}は戸口の柱にすがって、あなたの荷を見た。「{trade}さんかね。……{trouble}で畑はこのざまだし、うちの{sick}は熱が下がらん。悪いことは重なるもんだ」"),
-                lw(Any, &[HasSick], "{name}が、通りかかったあなたを呼び止めた。「旅の{trade}さんだろう。悪いときに来たね。{trouble}で畑はこのありさまだし、うちの{sick}は、もう幾日も起き上がれない。……よその土地の知恵で、何かないかね」"),
-                l(Trad, "{name}は空を見上げてから、あなたを見た。「よそから来た人なら知らんだろうが、{trouble}でな。この{kind}は、もう神頼みしかない」"),
-                l(Timid, "{name}は、話しかけていいものか迷うように、何度かあなたの前を行き来した。「あの……{trade}さん。{trouble}のこと、何か、よその土地の知恵はありませんか」"),
-                l(Any, "{name}があなたの荷を見て、話しかけてきた。「{trade}さんか。悪いときに来たね。{trouble}で、この{kind}はどこも参ってるんだ」"),
+                lw(Any, &[HasSick, HealerTried, Newcomer], "{name}が、あなたを呼び止めた。「旅の{trade}さん。うちの{sick}を見てもらえないかね。{healer}が来てくれたんだが、{healer_said}。……{trouble}のさなかに、これだ」"),
+                lw(Elder, &[HasSick, HealerTried, Newcomer], "{name}は戸口に立ったまま、奥を振り返った。「うちの{sick}が、もう{ill_days}日も起きられん。{healer}も手を尽くしてくれたが、{healer_said}。……{trade}さん、あんたの薬で、何とかならんかね」"),
+                lw(Elder, &[HasSick, Newcomer], "{name}は戸口の柱にすがって、あなたの荷を見た。「{trade}さんかね。……{trouble}で畑はこのざまだし、うちの{sick}は熱が下がらん。悪いことは重なるもんだ」"),
+                lw(Timid, &[HasSick, Newcomer], "{name}は、あなたの荷の薬草に目をとめて、おずおずと寄ってきた。「あの……{trade}さん、ですよね。うちの{sick}が、{ill_days}日も熱が引かなくて。{trouble}で、町の薬も手に入らなくて」"),
+                lw(Any, &[HasSick, Newcomer], "{name}が、通りかかったあなたを呼び止めた。「旅の{trade}さんだろう。悪いときに来たね。{trouble}で畑はこのありさまだし、うちの{sick}は、もう幾日も起き上がれない。……よその土地の知恵で、何かないかね」"),
+                lw(Trad, &[Newcomer], "{name}は空を見上げてから、あなたを見た。「よそから来た人なら知らんだろうが、{trouble}でな。この{kind}は、もう神頼みしかない」"),
+                lw(Timid, &[Newcomer], "{name}は、話しかけていいものか迷うように、何度かあなたの前を行き来した。「あの……{trade}さん。{trouble}のこと、何か、よその土地の知恵はありませんか」"),
+                lw(Any, &[Newcomer], "{name}があなたの荷を見て、話しかけてきた。「{trade}さんか。悪いときに来たね。{trouble}で、この{kind}はどこも参ってるんだ」"),
+                lw(Any, &[Newcomer], "{name}は、井戸の順番を待ちながら、あなたに話しかけてきた。「旅の人かい。見てのとおりさ。{trouble}で、どこの家も顔色が悪い」"),
+                lw(Any, &[Newcomer], "{name}は、あなたを見るなり首を振った。「{trade}さん、よりによってこんなときに。{trouble}で、この{kind}はいま、人をもてなす余裕もないんだよ」"),
+                lw(Any, &[HasSick, HealerTried, Settled], "{name}が、あなたの住まいの戸を叩いた。「{you}、すまないが来てくれないか。うちの{sick}が{ill_days}日も起きられない。{healer}も来てくれたけど、{healer_said}。……{trouble}のさなかに、これだ」"),
+                lw(Any, &[HasSick, Settled], "{name}が、朝早くにあなたの住まいへ来た。「{you}。うちの{sick}が、{ill_days}日も熱が引かないんだ。{trouble}で、町の薬も来ない。……診てやってくれないか」"),
+                lw(Elder, &[Settled], "{name}は、あなたの住まいの前で足を止めた。「{you}も、{trouble}には参ってるだろう。……あんたはもう、この{kind}の者だからな。ちょっと聞いてくれるか」"),
+                lw(Any, &[Settled], "{name}は、あなたの住まいの垣根ごしに声をかけてきた。「{you}のところは、どうだい。{trouble}で、うちはもう限界だよ」"),
+                lw(Timid, &[Settled], "{name}は、あなたの住まいの前を何度か行き来してから、ようやく戸口に立った。「あの……{you}。{trouble}のこと、何か、知恵はありませんか」"),
             ],
             choices: &[
                 Choice { key: "ask", text: "何があったのか、聞かせてくれ", gate: &[], acts: &[Regard(3)], reply: &[], next: "tell" },
-                Choice { key: "name", text: "{you_name}という。草を少し扱っている", gate: &[], acts: &[Name, Regard(5)], reply: &[], next: "tell" },
+                Choice { key: "name", text: "{you_name}という。草を少し扱っている", gate: &[Newcomer], acts: &[Name, Regard(5)], reply: &[], next: "tell" },
+                Choice { key: "treat", text: "{sick}を診せてくれないか", gate: &[HasSick], acts: &[OfferHeal, Regard(6)], reply: &[l(Any, "{name}は、はっとしてあなたを奥へ通した。寝床の{sick}は、浅い息をしていた。")], next: "" },
                 Choice { key: "promise_help", text: "今夜、やれるだけのことをしてみよう", gate: &[KnowsAnswer], acts: &[Offer, Vow, Regard(8)], reply: &[l(Trad, "{name}は眉をひそめた。「まじないなら、祠の人に頼むよ。……でもまあ、薬草なら、ありがたくもらっておこう」"), l(Any, "{name}は、すがるような目であなたを見た。「本当かい。何でもいい、頼むよ」")], next: "" },
-                Choice { key: "decline", text: "すまないが、私にはどうにもできない", gate: &[], acts: &[Regard(-8)], reply: &[l(Any, "「……そうだよな。旅の人に頼むことじゃなかった」{name}は目を伏せた。")], next: "" },
+                Choice { key: "decline", text: "すまないが、私にはどうにもできない", gate: &[], acts: &[Regard(-8)], reply: &[lw(Any, &[Settled], "「……そうか。あんたにも、できないことはあるよな」{name}は目を伏せた。"), l(Any, "「……そうだよな。旅の人に頼むことじゃなかった」{name}は目を伏せた。")], next: "" },
             ],
         }, Beat {
             id: "tell",
-            lines: &[l(Any, "「{detail}」{name}はそう言って、深いため息をついた。")],
+            lines: &[l(Any, "「{detail}」{name}はそう言って、深いため息をついた。"), l(Any, "「{detail}」{name}は、言いながら自分の手を見ていた。"), l(Any, "{name}は少し黙ってから、話しはじめた。「{detail}」")],
             choices: &[
-                Choice { key: "promise_help", text: "今夜、やれるだけのことをしてみよう", gate: &[KnowsAnswer], acts: &[Offer, Vow, Regard(8)], reply: &[l(Any, "{name}は、半ば信じていない顔で、それでも頭を下げた。")], next: "" },
+                Choice { key: "promise_help", text: "今夜、やれるだけのことをしてみよう", gate: &[KnowsAnswer], acts: &[Offer, Vow, Regard(8)], reply: &[l(Any, "{name}は、半ば信じていない顔で、それでも頭を下げた。"), l(Any, "{name}は、しばらくあなたの顔を見ていた。「……あてにしないで待ってるよ」"), lw(Any, &[Settled], "「あんたがそう言うなら」{name}は、少しだけ肩の力を抜いた。"), l(Elder, "「年寄りに、気休めはいらんよ」そう言いながら、{name}は小さく頭を下げた。")], next: "" },
+                Choice { key: "treat", text: "{sick}を診せてくれないか", gate: &[HasSick], acts: &[OfferHeal, Regard(6)], reply: &[l(Any, "{name}は黙ってうなずき、あなたを奥へ通した。")], next: "" },
                 Choice { key: "ask_shrine", text: "祠では、何と言っている？", gate: &[HasKeeper], acts: &[], reply: &[l(Any, "「祠の{keeper}が、毎晩お祈りしてくれてる。……効いてるのかどうかは、分からないけどね」")], next: "" },
                 Choice { key: "leave", text: "……気の毒に", gate: &[], acts: &[Regard(-2)], reply: &[], next: "" },
+            ],
+        }],
+    },
+    // ---- a house with someone gravely ill, past what the place's healer could do
+    SceneDef {
+        id: "sick_house",
+        when: &[IsAdult, HasSick, HealerTried],
+        beats: &[Beat {
+            id: "open",
+            lines: &[
+                lw(Elder, &[Newcomer], "{name}は戸口に立ったまま、奥を振り返った。「うちの{sick}が、もう{ill_days}日も起きられん。{healer}も手を尽くしてくれたが、{healer_said}。……あんた、薬を扱うんだろう」"),
+                lw(Timid, &[Newcomer], "{name}は、あなたの荷の薬草に目をとめて、おずおずと寄ってきた。「あの……うちの{sick}が、{ill_days}日も寝たきりで。{healer}さんは、{healer_said}」"),
+                lw(Any, &[Newcomer], "{name}が、あなたの荷を見て呼び止めた。「旅の{trade}さんかい。……うちの{sick}を見てもらえないかね。{healer}が来てくれたんだが、{healer_said}」"),
+                lw(Any, &[Newcomer], "{name}は井戸端で、あなたを呼び止めた。「{trade}さん、だよね。{sick}が寝ついて{ill_days}日になる。{healer}は、{healer_said}。……{i}は、どうしたらいい」"),
+                lw(Any, &[Settled], "{name}が、あなたの住まいの戸を叩いた。「{you}、来てくれないか。うちの{sick}が{ill_days}日も起きられない。{healer}も来てくれたけど、{healer_said}」"),
+            ],
+            choices: &[
+                Choice { key: "treat", text: "{sick}を診せてくれないか", gate: &[], acts: &[OfferHeal, Regard(6)], reply: &[l(Any, "{name}は、はっとしてあなたを奥へ通した。寝床の{sick}は、浅い息をしていた。")], next: "" },
+                Choice { key: "trust_healer", text: "{healer}に任せたほうがいい", gate: &[], acts: &[Regard(-3)], reply: &[l(Any, "「……そうだね。{healer}も、ほかに手はないって顔をしてたけど」{name}は目を伏せた。")], next: "" },
+                Choice { key: "leave", text: "（黙って頭を下げる）", gate: &[], acts: &[Regard(-2)], reply: &[], next: "" },
             ],
         }],
     },
@@ -386,6 +484,22 @@ pub const SCENES: &[SceneDef] = &[
             ],
         }],
     },
+    // ---- the shrine keeper, after praying
+    SceneDef {
+        id: "keeper_prayed",
+        when: &[Keeper, KeeperPrayed],
+        beats: &[Beat {
+            id: "open",
+            lines: &[
+                lw(Any, &[PrayerAnswered], "{name}は祠の前で、濡れた石段を見ていた。「{prayed_when}、{power}に{prayed_for}をお願いした。聞いてくださったよ。……聞いてくださる年と、そうでない年がある」"),
+                lw(Any, &[PrayerUnanswered], "{name}は祠の前に座りこんでいた。「{prayed_when}から、{power}に{prayed_for}をお願いしてる。……今年は、お声が遠い」"),
+            ],
+            choices: &[
+                Choice { key: "why", text: "聞いてくださる年と、そうでない年の違いは？", gate: &[], acts: &[Regard(3)], reply: &[l(Any, "「{keeper_theory}」")], next: "" },
+                Choice { key: "leave", text: "（祠に一礼する）", gate: &[], acts: &[Regard(2)], reply: &[], next: "" },
+            ],
+        }],
+    },
     // ---- an ordinary day
     SceneDef {
         id: "quiet",
@@ -394,7 +508,7 @@ pub const SCENES: &[SceneDef] = &[
             id: "open",
             lines: &[
                 lw(Any, &[Feast], "{name}は晴れ着を着ていた。「今日は{feast}だよ。旅の人も、あとで顔を出すといい」"),
-                l(Elder, "{name}は日だまりに腰をおろしていた。{work_line}「{season_line}」"),
+                l(Elder, "{name}は日だまりに腰をおろしていた。あなたに気づくと、目を細めた。「{season_line}」"),
                 l(Any, "{work_line}{name}は手を止めて、あなたに会釈した。「{season_line}」"),
             ],
             choices: &[
@@ -415,6 +529,8 @@ pub struct Cast {
     pub deed: EventId,
     pub sick: PersonId,
     pub dead: PersonId,
+    /// Another event the scene is about (a healer's working, a prayer, a peer's reading).
+    pub ev: EventId,
 }
 
 fn player_deeds_here(w: &World, s: SettleId) -> Vec<EventId> {
@@ -498,6 +614,8 @@ fn holds(w: &World, c: Cond, cast: &mut Cast) -> bool {
         KnowsYou => cast.deed.is_some() && memo.map_or(false, |m| m.saw.contains(&cast.deed) || (m.named && day - m.last <= 40)),
         Fond => memo.map_or(false, |m| m.regard >= 20 && day - m.last <= 30),
         VeryFond => memo.map_or(false, |m| m.regard >= 45),
+        Newcomer => day - w.player.arrived < DAYS_PER_YEAR,
+        Settled => day - w.player.arrived >= DAYS_PER_YEAR,
         StayedAWhile => mage::current_stay(w).map_or(false, |s| day - s.from >= 2),
         Recognized => memo.map_or(false, |m| m.recognized > 0 && mage::current_stay(w).map_or(false, |s| m.recognized >= s.from)),
         FamilyStory => {
@@ -562,6 +680,47 @@ fn holds(w: &World, c: Cond, cast: &mut Cast) -> bool {
         LetDown => w.log.at(here).iter().rev().map(|&e| &w.log.events[e.ix()]).take_while(|e| day - e.day <= DAYS_PER_YEAR).any(|e| e.kind == EventKind::Suspected && e.actor == p && e.a == 2 && w.log.get(EventId(e.b.max(0) as u32)).map_or(false, |x| x.kind == EventKind::Promised)),
         Harmful => w.log.get(cast.deed).map_or(false, |e| e.kind == EventKind::Deed && mage::deed_info(e).harm),
         Kindly => w.log.get(cast.deed).map_or(true, |e| e.kind != EventKind::Deed || !mage::deed_info(e).harm),
+        HealerTried => {
+            if cast.sick.is_none() {
+                cast.sick = sick_in_house(w, p);
+            }
+            let sick = cast.sick;
+            let Some(Health::Ill { onset, .. }) = (if sick.is_some() { Some(w.p(sick).health) } else { None }) else { return false };
+            match w.p(sick).life.iter().rev().take(10).copied().find(|&e| w.log.events[e.ix()].kind == EventKind::Working && w.log.events[e.ix()].patient == sick && e > onset) {
+                Some(e) => {
+                    cast.ev = e;
+                    true
+                }
+                None => false,
+            }
+        }
+        FirstVisit => !w.player.stays.iter().rev().skip(1).any(|st| st.place == here) && !w.log.at(here).iter().rev().take_while(|&&e| w.log.events[e.ix()].day == day).any(|&e| w.log.events[e.ix()].kind == EventKind::Recognized),
+        SawIt => cast.deed.is_some() && memo.map_or(false, |m| m.saw.contains(&cast.deed)),
+        Inferred => cast.deed.is_some() && memo.map_or(false, |m| !m.saw.contains(&cast.deed) && m.named && day - m.last <= 40),
+        Peer => match x.life.iter().rev().take(20).copied().find(|&e| {
+            let ev = &w.log.events[e.ix()];
+            ev.kind == EventKind::Noticed && ev.actor == p && day - ev.day <= 90
+        }) {
+            Some(e) => {
+                cast.ev = e;
+                cast.deed = w.log.events[e.ix()].causes[0];
+                true
+            }
+            None => false,
+        },
+        Kin => w.player.kin.iter().any(|k| k.1 == p),
+        KeeperPrayed => match x.life.iter().rev().take(30).copied().find(|&e| {
+            let ev = &w.log.events[e.ix()];
+            ev.kind == EventKind::Prayer && ev.actor == p && day - ev.day <= 120
+        }) {
+            Some(e) => {
+                cast.ev = e;
+                true
+            }
+            None => false,
+        },
+        PrayerAnswered => w.log.get(cast.ev).map_or(false, |e| e.kind == EventKind::Prayer && e.b & 1 == 1),
+        PrayerUnanswered => w.log.get(cast.ev).map_or(false, |e| e.kind == EventKind::Prayer && e.b & 1 == 0),
     }
 }
 
@@ -609,6 +768,8 @@ fn slot(w: &World, key: &str, c: &Cast) -> Option<String> {
         "name" => w.p(p).given.clone(),
         "you" => match memo {
             Some(m) if m.named => mage::persona_name(w, m.persona),
+            // a year among them: the village knows its neighbour's name
+            _ if w.p(p).home == here && day - w.player.arrived >= DAYS_PER_YEAR => mage::persona(w).name.clone(),
             _ => "旅の方".to_string(),
         },
         "you_name" => mage::persona(w).name.clone(),
@@ -695,6 +856,66 @@ fn slot(w: &World, key: &str, c: &Cast) -> Option<String> {
             .to_string()
         }
         "aftertale" => aftertale(w, c)?,
+        "healer" => {
+            let e = w.log.get(c.ev)?;
+            n::person_ref(w, e.actor, RefStyle::Trade, day)
+        }
+        "healer_said" => {
+            let e = w.log.get(c.ev)?;
+            match magic::Outcome::from_code(e.b & 7) {
+                magic::Outcome::Took => "熱は少し下がったが、ここから先は自分の手には負えない、と言ってね".to_string(),
+                magic::Outcome::Collapsed => "術がうまく形にならなかった、と青い顔をしてね".to_string(),
+                magic::Outcome::Spilled => "手もとが狂った、と謝っていったよ".to_string(),
+                _ => "やれることはやった、と言ってね".to_string(),
+            }
+        }
+        "ill_days" => {
+            if c.sick.is_none() {
+                return None;
+            }
+            let Health::Ill { since, .. } = w.p(c.sick).health else { return None };
+            n::kanji((day - since).max(1))
+        }
+        "peer_deed" => {
+            let (_, passive) = n::deed_phrase(w, deed?)?;
+            passive
+        }
+        "told_to" => {
+            let realm = w.s(here).realm;
+            let role = crate::gift::gift(w, p).map_or(0, |g| g.role);
+            if w.player.pursuits.iter().any(|q| q.realm == realm) {
+                if role == crate::gift::R_COURT { "宮廷には、わし自身が話した。黙っておける話じゃない".to_string() } else { "組合には話した。話さないわけにはいかなかった。……組合は、宮廷に上げるだろう".to_string() }
+            } else {
+                "まだ誰にも。……誰に話したらいいのか、分からん".to_string()
+            }
+        }
+        "kin_open" => kin_open(w, p)?,
+        "kin_news" => kin_news(w, p)?,
+        "kin_home" => kin_home(w, p)?,
+        "power" => {
+            let e = w.log.get(c.ev)?;
+            w.powers.get(e.a.max(0) as usize)?.name.clone()
+        }
+        "prayed_when" => {
+            let e = w.log.get(c.ev)?;
+            let d = day - e.day;
+            if d <= 1 { "ゆうべ".to_string() } else if d < 30 { format!("{}日前", n::kanji(d)) } else { format!("{}月ほど前", n::kanji(d / 30)) }
+        }
+        "prayed_for" => {
+            let e = w.log.get(c.ev)?;
+            crate::powers::ASKS.get(((e.b >> 1) & 7) as usize)?.1.to_string()
+        }
+        "keeper_theory" => {
+            let e = w.log.get(c.ev)?;
+            let pw = w.powers.get(e.a.max(0) as usize)?;
+            match pw.temper {
+                0 => "さあね。聞いてくださるときは、たいてい聞いてくださる。だめな年は、何かもっと上のほうの都合なんだろうと思うことにしてる",
+                1 => "祭りを欠かした年は、まず聞いてくださらない。筋を通される方なんだ",
+                2 => "よそのまじないが入った年は、だめだね。焼きもちを焼かれるんだと、先代は言ってた",
+                _ => "眠っておられる年があるんだ。起きておられる年なら、聞いてくださる",
+            }
+            .to_string()
+        }
         _ => return None,
     })
 }
@@ -709,13 +930,17 @@ fn trouble_detail(w: &World, p: PersonId) -> Option<String> {
     let ill = st.residents.iter().filter(|&&r| matches!(w.p(r).health, Health::Ill { cause: Reason::Plague, .. })).count() as i32;
     let dead = w.log.at(here).iter().map(|&e| &w.log.events[e.ix()]).filter(|e| e.kind == EventKind::Died && e.day >= t.since).count() as i32;
     use mage::TroubleKind as K;
-    Some(match t.kind {
+    // two ways of putting it, chosen by who is speaking
+    let v = Rng::keyed(w.seed, p.0 as u64, t.since as i64, P::TALK).below(2) == 1;
+    let base = match t.kind {
         K::Plague if dead > 0 => format!("熱の病が入って{since}になる。もう{}人が死んで、いまも{}人が寝ついてる。次はどこの家かって、皆、戸口を閉めて息をひそめてるよ", n::kanji(dead), n::kanji(ill.max(1))),
         K::Plague => format!("熱の病が入って{since}になる。いま{}人が寝ついてる。まだ誰も死んじゃいないが、時間の問題だって、薬師は言ってる", n::kanji(ill.max(1))),
+        K::Drought if v => format!("井戸の水が、毎朝ひと桶ずつ減っていくんだ。{since}降ってない。刈り入れまで{}日ほどあるが、麦はもう白っぽくなってる", n::kanji(left.max(1))),
         K::Drought => format!("{since}、雨らしい雨が降らない。川が細って、麦が立ったまま枯れかけてる。刈り入れまであと{}日ほどだが、このままじゃ蔵が空のまま冬が来る", n::kanji(left.max(1))),
         K::LongRain => format!("{since}、雨がやまない。麦が根から腐りはじめてる。刈り入れまであと{}日ほどだけど、刈るものが残るかどうか", n::kanji(left.max(1))),
         K::Blight => "麦に病が出た。穂が黒くなって、隣の畑へ、隣の畑へと移っていくんだ".to_string(),
         K::Frost => "遅霜にやられた。出たばかりの芽が、ひと晩で茶色くなった".to_string(),
+        K::Hail if v => "朝のうちに、拳ほどの雹が来た。屋根の板まで割れたよ。畑のほうは、見に行くのも嫌になる".to_string(),
         K::Hail => "雹が降って、畑が打たれた。穂がみんな折れちまった".to_string(),
         K::Flood => "川があふれて、低い畑が流された。泥をかき出しても、もう今年は間に合わない".to_string(),
         K::Famine => format!("蔵が空になって{since}だ。種麦にまで手をつける家が出てる。子どもらが、落ち穂を探して畑を歩いてるよ"),
@@ -724,12 +949,44 @@ fn trouble_detail(w: &World, p: PersonId) -> Option<String> {
             let f = w.log.get(st.fire_event)?;
             format!("今朝、{}の家から火が出たんだ。まだ燻ってる", n::person_ref(w, f.actor, RefStyle::Trade, w.day))
         }
+        K::HardWinter if v => "道が雪で埋まって、町へも出られない。薪小屋の底が見えてきた".to_string(),
         K::HardWinter => "雪が深くて、薪が尽きかけてる。年寄りのいる家は、夜を越せるかどうかだ".to_string(),
+    };
+    Some(match home_tail(w, p, t.kind) {
+        Some(tail) => format!("{base}。{tail}"),
+        None => base,
     })
-    .map(|s| {
-        let _ = p;
-        s
-    })
+}
+
+/// What the trouble means in the speaker's own house, from who lives there.
+fn home_tail(w: &World, p: PersonId, kind: mage::TroubleKind) -> Option<String> {
+    use mage::TroubleKind as K;
+    let x = w.p(p);
+    if x.household.is_none() {
+        return None;
+    }
+    let day = w.day;
+    let members: Vec<PersonId> = w.h(x.household).members.iter().copied().filter(|&q| q != p && w.present(q)).collect();
+    let old = members.iter().copied().find(|&q| w.p(q).age_on(day) >= 65);
+    let small = members.iter().filter(|&&q| w.p(q).age_on(day) < 6).count() as i32;
+    match kind {
+        K::HardWinter | K::Plague => {
+            if let Some(o) = old {
+                return Some(format!("うちにも{}がいる", n::person_ref(w, o, RefStyle::KinOf(p), day)));
+            }
+            if small > 0 {
+                return Some(format!("うちには小さいのが{}人いるんだ", n::kanji(small)));
+            }
+            None
+        }
+        _ => {
+            if small > 0 {
+                Some(format!("うちには小さいのが{}人いるんだ", n::kanji(small)))
+            } else {
+                None
+            }
+        }
+    }
 }
 
 fn season_line(w: &World, p: PersonId) -> String {
@@ -823,13 +1080,168 @@ fn aftertale(w: &World, c: &Cast) -> Option<String> {
     None
 }
 
-/// What became of the place since the speaker last saw the traveller.
+/// When the traveller was last among their own people, before this visit: the
+/// end of the last stay there, or the day they first left.
+fn kin_since(w: &World, home: SettleId) -> Day {
+    let now = mage::current_stay(w).map_or(w.day, |s| s.from);
+    w.player.stays.iter().filter(|s| s.place == home && s.to < now).map(|s| s.to).max().unwrap_or(0).max(w.player.left_home)
+}
+
+/// The opening of a meeting with the traveller's own kin, from who they are and what passed.
+fn kin_open(w: &World, p: PersonId) -> Option<String> {
+    let role = w.player.kin.iter().find(|k| k.1 == p)?.0;
+    let m = mage::memo(w, p)?;
+    let last = kin_since(w, w.p(p).home).max(m.first);
+    let away = n::kanji(((w.day - last) / DAYS_PER_YEAR).max(1));
+    let name = &w.p(p).given;
+    let born_after = w.p(p).born > last - 5 * DAYS_PER_YEAR && m.meetings <= 1;
+    Some(match role {
+        0 => format!("{name}は機の手を止めて、長いあいだあなたを見ていた。「……{away}年ぶりね。痩せたんじゃない」"),
+        1 => format!("{name}は斧を下ろし、あなたの顔を見て、それから空を見た。「帰ったか。{away}年だ」"),
+        2 => format!("{name}が戸口から顔を出した。「あら。{away}年も便りひとつよこさないで、いまさら」怒った声だったが、目は笑っていた。"),
+        3 => format!("{name}は、あなたを見るなり駆けよってきた。「{away}年だぞ。どこをほっつき歩いてた」"),
+        4 if born_after => format!("{name}は、あなたを見て首をかしげた。「……もしかして、母の話していた、外へ出ていったきりの人？」"),
+        4 => format!("{name}は、あなたを見て目を丸くした。「帰ってきたんだ。{away}年ぶりだよ」"),
+        _ => format!("{name}が、木の上から声をかけてきた。「やっぱり。歩き方で分かった。{away}年ぶりだ」"),
+    })
+}
+
+/// The first words after "ただいま", by who is speaking.
+fn kin_home(w: &World, p: PersonId) -> Option<String> {
+    let role = w.player.kin.iter().find(|k| k.1 == p)?.0;
+    let name = &w.p(p).given;
+    Some(match role {
+        0 => format!("{name}は、ふっと息を吐いた。「おかえり。……座りなさい。話すことが、たまってるの」"),
+        1 => format!("{name}は、黙ってうなずいた。それから、薪を一本あなたに渡した。「手を貸せ。話はそれからだ」"),
+        2 => format!("「おかえり、じゃないわよ」{name}はそう言いながら、あなたの荷を奪うように受け取った。"),
+        3 => format!("{name}は、あなたの肩をばんと叩いた。「おかえり。……あれから、いろいろあったんだ」"),
+        4 => format!("{name}は、照れたように笑った。「おかえりなさい、って言えばいいのかな」"),
+        _ => format!("{name}は、あなたの顔をまじまじと見た。「おかえり。……ほんとに、ちっとも変わらないな。こっちもだけど」"),
+    })
+}
+
+/// What happened among the traveller's kin and their place while they were away
+/// (from the record), told from where the speaker stands: each says first what is theirs.
+fn kin_news(w: &World, p: PersonId) -> Option<String> {
+    let role = w.player.kin.iter().find(|k| k.1 == p)?.0;
+    let m = mage::memo(w, p)?;
+    let home = w.p(p).home;
+    let since = kin_since(w, home).max(m.first);
+    let day = w.day;
+    let yrs = |d: Day| n::kanji(((day - d) / DAYS_PER_YEAR).max(1));
+    // what the speaker has to tell, in their own order
+    let mut own: Vec<String> = Vec::new();
+    let mut place: Vec<String> = Vec::new();
+    let mut gone: Vec<String> = Vec::new();
+    let mut taught: Vec<String> = Vec::new();
+    let x = w.p(p);
+    // the speaker's own marriage and children
+    for &e in x.life.iter() {
+        let ev = &w.log.events[e.ix()];
+        if ev.day <= since {
+            continue;
+        }
+        match ev.kind {
+            EventKind::Married => {
+                let sp = if ev.actor == p { ev.patient } else { ev.actor };
+                if sp.is_some() && sp.ix() < w.persons.len() {
+                    own.push(format!("{}年前に、{}と一緒になったんだ", yrs(ev.day), w.p(sp).given));
+                }
+            }
+            EventKind::Widowed => own.push(format!("{}年前に、連れ合いに先立たれた", yrs(ev.day))),
+            _ => {}
+        }
+    }
+    let kids: Vec<PersonId> = x.children.iter().copied().filter(|&c| w.p(c).born > since && w.present(c)).collect();
+    if let Some(&c) = kids.first() {
+        own.push(format!("{}が生まれた。あなたのことは、話にしか聞いていない子だ", w.p(c).given));
+    }
+    // the kin: a father gone, children born to the others
+    let mother = w.player.kin.iter().find(|k| k.0 == 0).map(|k| k.1);
+    if let Some(mo) = mother {
+        let late = w.p(mo).late_spouse;
+        if late.is_some() && w.p(late).died.map_or(false, |d| d > since) {
+            let d = w.p(late).died.unwrap();
+            let who = if p == mo { "あの人" } else { "父さん" };
+            place.push(format!("{who}は{}年前に逝った", yrs(d)));
+        }
+    }
+    for &(_, q) in &w.player.kin {
+        if q == p {
+            continue;
+        }
+        if let Some(&c) = w.p(q).children.iter().find(|&&c| w.p(c).born > since && w.present(c)) {
+            place.push(format!("{}のところに{}が生まれた", w.p(q).given, w.p(c).given));
+            break;
+        }
+    }
+    // the place: who died, who took a pupil, who went away (named)
+    let mut deaths = 0;
+    let mut pupils = 0;
+    for &e in w.log.at(home).iter().rev() {
+        let ev = &w.log.events[e.ix()];
+        if ev.day <= since {
+            break;
+        }
+        match ev.kind {
+            EventKind::Died if deaths < 1 && ev.actor.is_some() && w.p(ev.actor).born < since && !w.player.kin.iter().any(|k| k.1 == ev.actor) => {
+                deaths += 1;
+                gone.push(format!("{}が、{}年前に亡くなった", w.p(ev.actor).given, yrs(ev.day)));
+            }
+            EventKind::Pupil if pupils < 1 => {
+                pupils += 1;
+                taught.push(format!("{}が{}を見習いにとった", w.p(ev.actor).given, w.p(ev.patient).given));
+            }
+            _ => {}
+        }
+    }
+    // the power of the place, as those who tend it see it
+    let power = crate::powers::power_at(w, home).map(|k| &w.powers[k as usize]);
+    let power_line = power.map(|pw| {
+        let since_ans = if pw.answered > 0 { format!("最後に願いを聞いてくださったのは{}年前だ", yrs(pw.answered)) } else { "願いを聞いてくださったという話は、とんと聞かない".to_string() };
+        format!("{}は、{}", pw.name, since_ans)
+    });
+    let mut parts: Vec<String> = Vec::new();
+    // each says what is theirs to tell: the mother the family, the father the
+    // shrine and the dead, the others their own lives and the village's practice
+    match role {
+        0 => parts.extend(place.iter().take(2).cloned()),
+        1 => {
+            if let Some(l) = power_line {
+                parts.push(l);
+            }
+            parts.extend(gone.iter().take(1).cloned());
+        }
+        2 | 3 => {
+            parts.extend(own.iter().take(2).cloned());
+            if parts.is_empty() {
+                parts.extend(gone.iter().take(1).cloned());
+            }
+        }
+        _ => {
+            parts.extend(own.iter().take(1).cloned());
+            parts.extend(taught.iter().take(1).cloned());
+        }
+    }
+    if parts.is_empty() {
+        parts.push(match role {
+            0 => "ここは何も変わらない。あなたが出ていった日のままよ".to_string(),
+            1 => "何も変わらん。森は森だ".to_string(),
+            2 => "こっちは相変わらずよ。あなたの話をしない日のほうが多かったけど".to_string(),
+            3 => format!("変わったことなんか、何もないよ。ここじゃ{}年なんて、まばたきみたいなもんだ", yrs(since)),
+            4 => "わたしは、何も。ずっとここにいたから".to_string(),
+            _ => "こっちは何も。外の話を聞かせてくれよ".to_string(),
+        });
+    }
+    Some(parts.join("。"))
+}
+
+/// What became of the place since the speaker last saw the traveller: the
+/// people they both knew, and the speaker's own life since — named, not counted.
 fn since_line(w: &World, p: PersonId) -> String {
     let here = w.player.loc;
     // the day they last saw the traveller, before today's meeting (a recognition remembers how long ago)
     let then = w.log.at(here).iter().rev().map(|&e| &w.log.events[e.ix()]).find(|e| e.kind == EventKind::Recognized && e.actor == p).map(|e| e.day - e.a * DAYS_PER_YEAR).unwrap_or_else(|| mage::memo(w, p).map_or(w.day, |m| m.last));
-    let deaths = w.log.at(here).iter().map(|&e| &w.log.events[e.ix()]).filter(|e| e.kind == EventKind::Died && e.day > then).count();
-    let births = w.log.at(here).iter().map(|&e| &w.log.events[e.ix()]).filter(|e| e.kind == EventKind::Born && e.day > then).count();
     let mut parts: Vec<String> = Vec::new();
     if let Some(f) = w.s(here).feasts.first() {
         parts.push(format!("毎年、{}をやってるよ", mage::feast_name(w, here, f)));
@@ -838,10 +1250,29 @@ fn since_line(w: &World, p: PersonId) -> String {
     if !gone.is_empty() {
         parts.push(if gone.len() == 1 { format!("あんたが会った{}は、もういない", gone[0]) } else { format!("あんたが会った{}も、もういない", gone.join("も")) });
     }
-    if deaths + births > 0 {
-        let more = if births > deaths + deaths / 5 { "人は増えたよ" } else if deaths > births + births / 5 { "人は減った" } else { "差し引きで、まあ同じくらいだ" };
-        parts.push(format!("あれから、この{}では{}人を見送って、{}人が生まれた。{}", n::kind_word(w.s(here)), n::kanji(deaths as i32), n::kanji(births as i32), more));
-    } else {
+    // the speaker's own: who they buried, who was born to them
+    let x = w.p(p);
+    let lost: Vec<PersonId> = [x.late_spouse, x.mother, x.father].into_iter().filter(|&q| q.is_some() && w.p(q).died.map_or(false, |d| d > then)).collect();
+    if let Some(&q) = lost.first() {
+        let years = (w.day - w.p(q).died.unwrap()) / DAYS_PER_YEAR;
+        let when = if years <= 0 { "去年".to_string() } else { format!("{}年前", n::kanji(years)) };
+        parts.push(format!("{}は{when}に送った", n::person_ref(w, q, RefStyle::KinOf(p), w.day)));
+    }
+    let kids: Vec<PersonId> = x.children.iter().copied().filter(|&c| w.p(c).born > then).collect();
+    let grand: Vec<PersonId> = x.children.iter().flat_map(|&c| w.p(c).children.clone()).filter(|&g| w.p(g).born > then && w.present(g)).collect();
+    if !grand.is_empty() {
+        let g = grand[grand.len() - 1];
+        parts.push(if grand.len() == 1 { format!("孫ができたよ。{}っていうんだ", w.p(g).given) } else { format!("孫が{}人できた。いちばん下は{}だ", n::kanji(grand.len() as i32), w.p(g).given) });
+    } else if let Some(&c) = kids.last() {
+        parts.push(format!("あのあと{}が生まれてね。もう{}になる", w.p(c).given, if w.p(c).age_on(w.day) >= 16 { "一人前" } else { "手伝いくらいはできる歳" }));
+    }
+    // the place: who keeps the healing now
+    if let Some(h) = crate::gift::healer_of(w, here) {
+        if w.p(h).born > then - 10 * DAYS_PER_YEAR {
+            parts.push(format!("いまは{}が、この{}の治し手だ。あんたが来た頃は、まだ子どもだった", w.p(h).given, n::kind_word(w.s(here))));
+        }
+    }
+    if parts.is_empty() {
         parts.push("あれから、たいして変わっちゃいないよ".to_string());
     }
     parts.join("。")
@@ -867,7 +1298,11 @@ fn scene_def(id: &str) -> Option<&'static SceneDef> {
     SCENES.iter().find(|s| s.id == id)
 }
 
+/// The line said: among those whose voice and conditions fit, the most
+/// particular kind (conditioned, then a particular voice, then anyone's);
+/// among equals, the speaker's own (so two people do not say the same words).
 fn pick_line(w: &World, lines: &[Line], cast: &mut Cast) -> Option<String> {
+    let mut fits: Vec<(u8, String, Cast)> = Vec::new();
     for ln in lines {
         if !voice_fits(w, ln.v, cast.speaker) {
             continue;
@@ -877,11 +1312,17 @@ fn pick_line(w: &World, lines: &[Line], cast: &mut Cast) -> Option<String> {
             continue;
         }
         if let Some(t) = fill(w, ln.t, &c2) {
-            *cast = c2;
-            return Some(t);
+            // more conditions first, then a particular voice before any voice
+            let rank = (6u8.saturating_sub(ln.when.len() as u8)) * 2 + (ln.v == Voice::Any) as u8;
+            fits.push((rank, t, c2));
         }
     }
-    None
+    let best = fits.iter().map(|f| f.0).min()?;
+    let top: Vec<&(u8, String, Cast)> = fits.iter().filter(|f| f.0 == best).collect();
+    let i = Rng::keyed(w.seed, cast.speaker.0 as u64, w.day as i64, P::TALK + 2).below(top.len() as u32) as usize;
+    let (_, t, c2) = top[i].clone();
+    *cast = c2;
+    Some(t)
 }
 
 fn choices_of(w: &World, b: &Beat, cast: &Cast) -> Vec<(String, String)> {
@@ -901,7 +1342,7 @@ pub fn scene_for(w: &World, p: PersonId) -> Option<(&'static SceneDef, Cast)> {
         return None;
     }
     for s in SCENES {
-        let mut cast = Cast { speaker: p, deed: EventId::NONE, sick: PersonId::NONE, dead: PersonId::NONE };
+        let mut cast = Cast { speaker: p, ..Cast::default() };
         if !s.when.iter().all(|&c| holds(w, c, &mut cast)) {
             continue;
         }
@@ -919,14 +1360,14 @@ pub fn scene_for(w: &World, p: PersonId) -> Option<(&'static SceneDef, Cast)> {
 }
 
 fn store(w: &mut World, scene: &str, beat: &str, cast: &Cast) {
-    let roles = vec![("deed".to_string(), PersonId(cast.deed.0)), ("sick".to_string(), cast.sick), ("dead".to_string(), cast.dead)];
+    let roles = vec![("deed".to_string(), PersonId(cast.deed.0)), ("sick".to_string(), cast.sick), ("dead".to_string(), cast.dead), ("ev".to_string(), PersonId(cast.ev.0))];
     w.player.conv = Some(Conv { person: cast.speaker, scene: scene.to_string(), beat: beat.to_string(), day: w.day, roles });
 }
 
 fn restore(w: &World) -> Option<Cast> {
     let c = w.player.conv.as_ref()?;
     let role = |k: &str| c.roles.iter().find(|r| r.0 == k).map_or(PersonId::NONE, |r| r.1);
-    Some(Cast { speaker: c.person, deed: EventId(role("deed").0), sick: role("sick"), dead: role("dead") })
+    Some(Cast { speaker: c.person, deed: EventId(role("deed").0), sick: role("sick"), dead: role("dead"), ev: EventId(role("ev").0) })
 }
 
 /// Speak to someone here: a scene if one fits, otherwise small talk.
@@ -936,6 +1377,10 @@ pub fn talk(w: &mut World, p: PersonId) -> Result<Said, String> {
     }
     if p.is_none() || p.ix() >= w.persons.len() || !w.present(p) || w.p(p).home != w.player.loc {
         return Err("that person is not here".to_string());
+    }
+    // face to face, an old acquaintance looks twice
+    if mage::memo(w, p).map_or(false, |m| m.recognized <= m.last) {
+        mage::try_recognize(w, p, 1);
     }
     match scene_for(w, p) {
         Some((s, mut cast)) => {
@@ -1044,6 +1489,11 @@ fn act(w: &mut World, a: Act, cast: &Cast, out: &mut Said) {
         }
         Offer => out.offer = mage::trouble(w, here).and_then(|t| t.answer),
         Watch => out.watch = magic::folk_here(w).iter().find(|x| x.1 == p).map(|x| magic::FOLK[x.0].key.to_string()),
+        OfferHeal => {
+            if cast.sick.is_some() {
+                out.offer = Some(Comp::new(magic::O_ADD, magic::Q_LIFE, magic::S_PERSON, magic::D_INSTANT, 2));
+            }
+        }
         Gift => {
             let h = w.p(p).household;
             if w.h(h).wealth > 0 {
@@ -1062,11 +1512,11 @@ pub fn small_talk(w: &World, p: PersonId) -> String {
     let a = age(w, p);
     let mut rng = Rng::keyed(w.seed, p.0 as u64, w.day as i64, P::TALK + 1);
     let hello = match (w.player.slot, a) {
-        (_, 0..=13) => "子どもが、物珍しそうにあなたを見上げた。",
-        (0, _) => "「おはよう、旅の人」",
-        (3, _) => "「こんな夜更けに、どうしたね」",
-        (2, _) => "「もう日が暮れるよ。宿は決まったかい」",
-        _ => "「やあ、旅の人」",
+        (_, 0..=13) => "",
+        (0, _) => "おはよう、旅の人。",
+        (3, _) => "こんな夜更けに、どうしたね。",
+        (2, _) => "もう日が暮れるよ。宿は決まったかい。",
+        _ => ["やあ、旅の人。", "おや、見ない顔だね。", ""][rng.below(3) as usize],
     };
     let fact: String = if let Some(f) = mage::feast_today(w, here) {
         format!("「今日は{}だよ」", mage::feast_name(w, here, &f))
@@ -1090,9 +1540,11 @@ pub fn small_talk(w: &World, p: PersonId) -> String {
         format!("「{}」", season_line(w, p))
     };
     if a < 14 {
-        return format!("{hello}{}は、何か言いたそうにして、走っていった。", x.given);
+        return format!("子どもが、物珍しそうにあなたを見上げた。{}は、何か言いたそうにして、走っていった。", x.given);
     }
-    format!("{}{}は{}", work_line(w, p), x.given, format!("言った。{hello}{fact}").replacen("言った。「", "言った。「", 1))
+    // one breath: the greeting and what is on their mind, in a single quote
+    let fact = fact.trim_start_matches('「').trim_end_matches('」');
+    format!("{}あなたに気づくと、顔を上げた。「{hello}{fact}」", work_line(w, p))
 }
 
 /// Who here has something to say to the traveller, and which scene: for the

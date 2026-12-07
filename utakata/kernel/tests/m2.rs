@@ -100,7 +100,7 @@ fn every_composition_is_logged_as_what_happened() {
         let res: Vec<PersonId> = w.s(here).residents.iter().copied().filter(|&r| w.present(r)).collect();
         let target = if c.person_level() || rng.permille(300) { res[rng.below(res.len() as u32) as usize] } else { PersonId::NONE };
         let props = if rng.permille(400) { Some([rng.below(100) as u8, rng.below(100) as u8, rng.below(100) as u8, rng.below(9) as u8, rng.below(100) as u8, rng.below(100) as u8, rng.below(100) as u8, rng.below(100) as u8]) } else { None };
-        let how = How { venue: rng.below(6) as u8, slot: rng.below(4) as u8, send_away: rng.permille(200), proxy: rng.permille(150) };
+        let how = How { venue: rng.below(6) as u8, slot: rng.below(4) as u8, send_away: rng.permille(200), proxy: rng.permille(150), hide: 0 };
         let n_events = w.log.events.len();
         let n_notes = w.player.notebook.len();
         let Ok(r) = magic::cast(&mut w, c, Args { target, props, ..Default::default() }, how) else { continue };
@@ -236,7 +236,9 @@ fn mana_never_negative_and_comes_back_the_same_way() {
     b.step(1);
     assert_eq!((a.player.mana, a.s(here).mana), (b.player.mana, b.s(here).mana));
     let law = magic::law_at(&w, here).clone();
-    assert_eq!(a.player.mana, (low_self + w.player.mana_max * law.regen_self as i32 / 1000).min(w.player.mana_max));
+    // (the vessel refills by the law's rate, faster on rich land and slower on drained: `mana::refill_factor`)
+    let add = (w.player.mana_max as i64 * law.regen_self as i64 / 1000 * utakata_kernel::mana::refill_factor(&w, here) as i64 / 1000) as i32;
+    assert_eq!(a.player.mana, (low_self + add.max(1)).min(w.player.mana_max));
     assert!(a.s(here).mana > low_land);
     a.step(3 * 360);
     assert!(a.s(here).mana <= a.s(here).mana_base && a.s(here).mana > low_land);
@@ -249,7 +251,8 @@ fn a_large_working_thins_the_land_and_it_shows() {
     let here = w.player.loc;
     let full = scene::scene(&w, here).land.clone();
     let c = comp(magic::O_ADD, magic::Q_GROWTH, magic::S_PLACE, magic::D_SEASON, 3);
-    let r = magic::cast(&mut w, c, Args::default(), How::default()).unwrap();
+    // (the traveller's vessel would pay for it alone; hiding the degree, they draw the land as an ordinary mage must)
+    let r = magic::cast(&mut w, c, Args::default(), How { hide: 1, ..How::default() }).unwrap();
     assert_eq!(r.outcome, Outcome::Took, "{:?}", r.cause);
     assert!(r.land_drawn > 0);
     let thin = scene::scene(&w, here).land.clone();

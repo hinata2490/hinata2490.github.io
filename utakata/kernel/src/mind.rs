@@ -533,6 +533,9 @@ pub fn neighbours(w: &World, of: PersonId, rng: &mut Rng, n: usize, min_age: i32
             continue;
         }
         let ms = &w.h(hs[j]).members;
+        if ms.is_empty() {
+            continue;
+        }
         let m = ms[rng.below(ms.len() as u32) as usize];
         if w.p(m).age_on(day) >= min_age && w.p(m).health.is_up() && !out.contains(&m) {
             out.push(m);

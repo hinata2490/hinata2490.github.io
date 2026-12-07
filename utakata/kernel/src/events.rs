@@ -68,6 +68,18 @@
 //! | Experiment             | PLAYER     | touched      | -            | study topic       | what happened (`magic::MISHAPS`) |
 //! | Matter                 | handler    | holder / giver / the dead | - | substance         | step (`magic::MatterStep`) |
 //! | Pact                   | PLAYER     | -            | -            | dispensation      | state (0 offered 1 held 2 spent 3 broken) |
+//! | Working                | caster     | aimed at / - | spilled on   | packed composition \| working index << 23 | outcome class \| land drawn (units) << 3 |
+//! | Learned                | learner    | teacher / the one watched (PLAYER) | - | working index | 0 taught, 1 watched, 2 from the traveller's hand |
+//! | Lost                   | the last who knew it | -  | -            | working index     | -                  |
+//! | Pupil                  | master (PLAYER possible) | pupil | -      | role taught for   | -                  |
+//! | LandThin               | -          | -            | -            | fill permille     | 0 thinned, 1 came back |
+//! | SpringHurt             | -          | -            | -            | spring permille after | how (2 drawn dry) |
+//! | Noticed                | peer       | PLAYER       | -            | 1 uncommonly sparing, 2 beyond any mage they know | deed event id |
+//! | Court                  | court mage / envoy | PLAYER | spouse offered / the one sent | stage (`gift::PURSUIT`) | realm |
+//! | Prayer                 | who prays (PLAYER possible) | prayed for / - | - | power index | 1 answered, 0 not |
+//! | Festival               | keeper     | -            | -            | power index       | mana given (units) |
+//! | Offer                  | -          | PLAYER       | -            | power index       | dispensation index |
+//! | Dwelt                  | PLAYER     | -            | -            | role (`dwell::ROLES`) | days |
 //!
 //! \*\*\* Deed `a`: packed composition (23 bits) | weight << 23.
 //! Deed `b`: persona << 16 | lives changed (11 bits) << 5 | perceived (0..3) << 3 | harm << 2 | death averted << 1 | seen done.
@@ -164,10 +176,23 @@ pub enum EventKind {
     Experiment,
     Matter,
     Pact,
+    // ----- the world with magic in it -----
+    Working,
+    Learned,
+    Lost,
+    Pupil,
+    LandThin,
+    SpringHurt,
+    Noticed,
+    Court,
+    Prayer,
+    Festival,
+    Offer,
+    Dwelt,
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 68] = [
+    pub const ALL: [EventKind; 80] = [
         EventKind::Founder,
         EventKind::SettlementFounded,
         EventKind::Conceived,
@@ -236,6 +261,18 @@ impl EventKind {
         EventKind::Experiment,
         EventKind::Matter,
         EventKind::Pact,
+        EventKind::Working,
+        EventKind::Learned,
+        EventKind::Lost,
+        EventKind::Pupil,
+        EventKind::LandThin,
+        EventKind::SpringHurt,
+        EventKind::Noticed,
+        EventKind::Court,
+        EventKind::Prayer,
+        EventKind::Festival,
+        EventKind::Offer,
+        EventKind::Dwelt,
     ];
 
     /// The kinds the travelling mage brought (they need the player to act).

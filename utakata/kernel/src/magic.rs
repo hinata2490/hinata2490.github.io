@@ -178,15 +178,16 @@ pub fn comp_words(c: &Comp) -> String {
 /// The laws as they truly are, everywhere unless a place says otherwise.
 pub fn actual_law() -> LawParams {
     LawParams {
-        base: vec![30, 12, 15, 20, 60, 40, 25, 35, 20, 50, 10, 80, 200],
-        scope: [1, 2, 4, 40, 200],
-        dur: [1, 2, 6, 12, 40],
+        // tenths of a hundredth of a unit (see `cost_under` and docs/mana.md)
+        base: vec![167, 70, 33, 167, 1100, 1500, 30, 200, 120, 600, 30, 3000, 9000],
+        scope: [1, 3, 15, 300, 16_000],
+        dur: [1, 2, 13, 30, 100],
         power: [1, 3, 9],
-        op: [250, 1000, 1000, 250, 500, 1500],
+        op: [10, 1000, 700, 250, 500, 1500],
         season: [90, 115, 100, 95],
         grip: (1u32 << QN) - 1 & !(1 << Q_STAR) & !(1 << Q_TIME),
-        regen_self: 50,
-        regen_land: 4,
+        regen_self: crate::mana::VESSEL_DAILY as u16,
+        regen_land: 20,
         draw: 500,
     }
 }
@@ -213,6 +214,10 @@ pub fn theory_at(w: &World, s: SettleId) -> &LawParams {
     w.player.theory_local.iter().find(|l| l.0 == s).map_or(&w.player.theory, |l| &l.1)
 }
 
+pub fn law_gripped(l: &LawParams, q: u8) -> bool {
+    gripped(l, q)
+}
+
 fn gripped(l: &LawParams, q: u8) -> bool {
     l.grip & (1 << q) != 0
 }
@@ -221,20 +226,7 @@ fn gripped(l: &LawParams, q: u8) -> bool {
 /// one place where the laws are otherwise for no reason anyone living knows.
 pub fn seed_world(w: &mut World) {
     w.laws = Laws { global: actual_law(), local: Vec::new() };
-    for i in 0..w.settlements.len() {
-        let s = SettleId::from_ix(i);
-        let mut rng = Rng::keyed(w.seed, i as u64, 0, P::LAND_MANA);
-        let t = match w.s(s).terrain {
-            Terrain::Mountain => 14_000,
-            Terrain::Hill | Terrain::Forest => 10_000,
-            Terrain::River => 9_000,
-            _ => 6_000,
-        };
-        let base = t + rng.below(12_000) as i32;
-        let st = w.sm(s);
-        st.mana_base = base;
-        st.mana = base;
-    }
+    crate::mana::seed_land(w);
     w.substances = NATURAL.iter().map(|(n, p)| Substance { name: n.to_string(), props: *p, made: EventId::NONE, place: SettleId::NONE, price: 0, worked: 1, steps: 0 }).collect();
     if !w.settlements.is_empty() {
         let mut rng = Rng::keyed(w.seed, 0, 0, P::ANOMALY);
@@ -533,9 +525,13 @@ pub fn before_harvest(w: &World, s: SettleId) -> i32 {
     year_start(year_of(w.day)) + crate::economy::harvest_doy(s) - w.day
 }
 
-/// The places a working reaches.
+/// The places a working by the player reaches.
 pub fn places(w: &World, scope: u8) -> Vec<SettleId> {
-    let here = w.player.loc;
+    places_at(w, w.player.loc, scope)
+}
+
+/// The places a working cast at `here` reaches.
+pub fn places_at(w: &World, here: SettleId, scope: u8) -> Vec<SettleId> {
     let mut v = vec![here];
     if scope == S_REGION {
         for (n, _) in w.neighbours(here) {
@@ -548,7 +544,7 @@ pub fn places(w: &World, scope: u8) -> Vec<SettleId> {
 }
 
 /// The people a person-level working reaches.
-fn people(w: &World, c: &Comp, a: &Args) -> Vec<PersonId> {
+fn people(w: &World, here: SettleId, c: &Comp, a: &Args) -> Vec<PersonId> {
     match c.scope {
         S_THING | S_PERSON => {
             if a.target.is_some() && a.target.ix() < w.persons.len() && w.present(a.target) {
@@ -564,7 +560,7 @@ fn people(w: &World, c: &Comp, a: &Args) -> Vec<PersonId> {
                 Vec::new()
             }
         }
-        _ => places(w, c.scope).iter().flat_map(|&s| w.s(s).residents.iter().copied()).filter(|&r| w.present(r)).collect(),
+        _ => places_at(w, here, c.scope).iter().flat_map(|&s| w.s(s).residents.iter().copied()).filter(|&r| w.present(r)).collect(),
     }
 }
 
@@ -581,7 +577,7 @@ fn pick_share(w: &World, mut v: Vec<PersonId>, share: u8, salt: u64) -> Vec<Pers
     out
 }
 
-fn houses_of(w: &World, c: &Comp, a: &Args) -> Vec<HouseId> {
+fn houses_of(w: &World, here: SettleId, c: &Comp, a: &Args) -> Vec<HouseId> {
     match c.scope {
         S_THING | S_PERSON | S_HOUSE => {
             if a.target.is_some() && a.target.ix() < w.persons.len() && w.present(a.target) {
@@ -590,7 +586,7 @@ fn houses_of(w: &World, c: &Comp, a: &Args) -> Vec<HouseId> {
                 Vec::new()
             }
         }
-        _ => places(w, c.scope).iter().flat_map(|&s| w.s(s).households.iter().copied()).collect(),
+        _ => places_at(w, here, c.scope).iter().flat_map(|&s| w.s(s).households.iter().copied()).collect(),
     }
 }
 
@@ -635,10 +631,14 @@ pub fn novelty(w: &World, props: &[u8; 8]) -> i32 {
 /// The interpreter: what a composition does here today. `Err` only when it
 /// would have nothing to act on (then nothing happens).
 pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
+    effects_at(w, w.player.loc, c, a)
+}
+
+/// The same interpreter for a working cast at any place, by anyone.
+pub fn effects_at(w: &World, here: SettleId, c: &Comp, a: &Args) -> Result<Effects, ()> {
     let mut e = Effects { anchor: a.target, ..Effects::default() };
     let day = w.day;
-    let here = w.player.loc;
-    let ps = places(w, c.scope);
+    let ps = places_at(w, here, c.scope);
     let p = c.power as i32;
     let dd = dur_days(c);
     let year = year_of(day);
@@ -651,7 +651,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
         Q_LIFE if matches!(c.op, O_ADD | O_HOLD) => {
             if a.target.is_some() && a.target.ix() < w.persons.len() && !w.present(a.target) && w.p(a.target).died.is_some() {
                 e.beyond = Some(DOM_DEATH);
-            } else if c.person_level() && people(w, c, a).iter().any(|&t| matches!(w.p(t).health, Health::Failing { .. } | Health::Bedridden { .. })) {
+            } else if c.person_level() && people(w, here, c, a).iter().any(|&t| matches!(w.p(t).health, Health::Failing { .. } | Health::Bedridden { .. })) {
                 e.beyond = Some(DOM_DEATH);
             }
         }
@@ -667,7 +667,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
                 e.perceived = 0;
             }
             _ => {
-                for t in people(w, c, a) {
+                for t in people(w, here, c, a) {
                     if matches!(w.p(t).health, Health::Failing { .. } | Health::Bedridden { .. }) {
                         e.changes.push(Change::Postpone { p: t, days: dd.max(30) });
                         e.lives += 1;
@@ -689,7 +689,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
     // place quantities aimed at one person or house act on the house's own small share
     let small = c.person_level() && matches!(c.quantity, Q_WATER | Q_GROWTH | Q_MANA) || (c.scope == S_THING && !matches!(c.quantity, Q_MATTER | Q_LIFE | Q_FEVER | Q_WARMTH | Q_MEMORY | Q_FEELING | Q_FIRE | Q_GROUND));
     if small {
-        let hs = houses_of(w, c, a);
+        let hs = houses_of(w, here, c, a);
         let Some(&h) = hs.first() else { return Err(()) };
         let by = match c.op {
             O_ADD | O_HOLD => p * 3,
@@ -827,7 +827,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
         }
         Q_WARMTH => {
             if c.person_level() {
-                for t in people(w, c, a) {
+                for t in people(w, here, c, a) {
                     let h = w.p(t).health;
                     let ill = matches!(h, Health::Ill { .. });
                     let ch = match c.op {
@@ -889,7 +889,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
             match c.op {
                 O_ADD => {
                     if c.scope == S_PERSON {
-                        for t in people(w, c, a) {
+                        for t in people(w, here, c, a) {
                             if p >= 3 {
                                 e.changes.push(Change::Kill { p: t, cause: DeathCause::Calamity });
                                 e.deaths += 1;
@@ -899,7 +899,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
                             e.lives += 1;
                         }
                     } else {
-                        let hs = houses_of(w, c, a);
+                        let hs = houses_of(w, here, c, a);
                         let share = if c.person_level() { 100 } else if c.share > 0 { c.share } else { [0, 10, 25, 50][p as usize] };
                         let hs = pick_houses(w, hs, share, 1);
                         for h in hs {
@@ -932,7 +932,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
                 }
                 O_MOVE => {
                     if let Some(f) = fire_now {
-                        let hs = houses_of(w, c, a);
+                        let hs = houses_of(w, here, c, a);
                         let src = HouseId(w.log.events[f.ix()].b.max(0) as u32);
                         let to = if c.person_level() { hs.first().copied() } else { hs.iter().copied().find(|&h| h != src) };
                         if let Some(h) = to.filter(|&h| h != src) {
@@ -949,7 +949,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
         }
         Q_FEVER => {
             if c.person_level() {
-                let ts = people(w, c, a);
+                let ts = people(w, here, c, a);
                 for &t in &ts {
                     let h = w.p(t).health;
                     let ill = matches!(h, Health::Ill { .. });
@@ -1027,7 +1027,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
             }
         }
         Q_LIFE => {
-            let ts = people(w, c, a);
+            let ts = people(w, here, c, a);
             let ts = if c.op == O_REMOVE && !c.person_level() { pick_share(w, ts, c.share, 2) } else { ts };
             for &t in &ts {
                 let h = w.p(t).health;
@@ -1039,10 +1039,12 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
                         e.averted += 1;
                         Some(Change::Heal { p: t, kind: 3 })
                     }
-                    O_ADD if fatal => {
+                    // tying a thread that is coming undone takes a firm hand; a faint one only eases
+                    O_ADD if fatal && p >= 2 => {
                         e.averted += 1;
                         Some(Change::Heal { p: t, kind: 1 })
                     }
+                    O_ADD if fatal => Some(Change::Heal { p: t, kind: 0 }),
                     O_ADD if ill => Some(Change::Heal { p: t, kind: 1 }),
                     O_ADD if h == Health::Frail => Some(Change::Heal { p: t, kind: 2 }),
                     O_REMOVE => {
@@ -1084,7 +1086,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
             e.perceived = if c.person_level() { 2 } else { 3 };
         }
         Q_MATTER => {
-            let hs = houses_of(w, c, a);
+            let hs = houses_of(w, here, c, a);
             for &h in &hs {
                 let wealth = w.h(h).wealth;
                 let k = match c.scope {
@@ -1133,7 +1135,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
         }
         Q_MEMORY => {
             if c.person_level() {
-                for t in people(w, c, a) {
+                for t in people(w, here, c, a) {
                     let knows = knows_player(w, t);
                     let ch = match c.op {
                         O_REMOVE if knows => Some(Change::Forget { p: t }),
@@ -1167,7 +1169,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
             e.perceived = 0;
         }
         Q_FEELING => {
-            for t in people(w, c, a) {
+            for t in people(w, here, c, a) {
                 let m = w.p(t).memo.as_deref();
                 let ch = match c.op {
                     O_ADD => Some(Change::Regard { p: t, by: 15 * p }),
@@ -1191,13 +1193,13 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
             match (c.op, c.person_level()) {
                 (O_REMOVE, true) => {
                     if c.scope == S_PERSON {
-                        for t in people(w, c, a) {
+                        for t in people(w, here, c, a) {
                             e.changes.push(if p >= 3 { Change::Kill { p: t, cause: DeathCause::Calamity } } else { Change::Illness { p: t, severity: 2, outcome: Outcome2::RecoverFrail, days: 30 } });
                             e.deaths += (p >= 3) as i32;
                             e.lives += 1;
                         }
                     } else {
-                        for h in houses_of(w, c, a) {
+                        for h in houses_of(w, here, c, a) {
                             e.changes.push(Change::Wealth { h, by: -(w.h(h).wealth * 7 / 10).max(1) });
                             let mem: Vec<PersonId> = w.h(h).members.iter().copied().filter(|&m| w.present(m)).collect();
                             if p >= 2 {
@@ -1214,7 +1216,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
                 }
                 (O_REMOVE | O_CHANGE, false) if c.op == O_REMOVE || c.duration != D_LASTING => {
                     let share = if c.share > 0 { c.share } else { 100 };
-                    let victims = pick_share(w, people(w, c, a), share, 4);
+                    let victims = pick_share(w, people(w, here, c, a), share, 4);
                     let mut hs: Vec<HouseId> = victims.iter().map(|&v| w.p(v).household).collect();
                     hs.sort();
                     hs.dedup();
@@ -1256,7 +1258,7 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
                     e.perceived = 3;
                 }
                 (O_ADD, true) => {
-                    for h in houses_of(w, c, a) {
+                    for h in houses_of(w, here, c, a) {
                         e.changes.push(Change::Wealth { h, by: 4 * p });
                         e.lives += w.h(h).members.len() as i32;
                     }
@@ -1277,17 +1279,16 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
             }
         }
         Q_MANA => {
-            let cap = w.player.mana_max * 2;
             for &s in &ps {
                 let st = w.s(s);
                 match c.op {
-                    O_ADD => e.changes.push(Change::LandMana { s, by: p * 8_000 }),
+                    O_ADD => e.changes.push(Change::LandMana { s, by: p * st.mana_base / 20 }),
                     O_REMOVE if st.mana > 0 => {
                         e.changes.push(Change::LandMana { s, by: -st.mana });
                         e.harm = true;
                     }
                     O_MOVE if st.mana > 0 => {
-                        let take = (st.mana * law_at(w, s).draw as i32 / 1000).min(p * 15_000);
+                        let take = (st.mana as i64 * law_at(w, s).draw as i64 / 1000).min(p as i64 * st.mana_base as i64 / 10) as i32;
                         if take > 0 {
                             e.changes.push(Change::LandMana { s, by: -take });
                             e.changes.push(Change::SelfMana { by: take });
@@ -1296,11 +1297,6 @@ pub fn effects(w: &World, c: &Comp, a: &Args) -> Result<Effects, ()> {
                     O_HOLD if st.mana < st.mana_base => e.changes.push(Change::Steady { s }),
                     _ => {}
                 }
-            }
-            // what can be gathered is bounded by what the caster can hold
-            let got: i32 = e.changes.iter().map(|c| if let Change::SelfMana { by } = c { *by } else { 0 }).sum();
-            if got > 0 && w.player.mana >= cap {
-                e.changes.clear();
             }
             e.perceived = 0;
         }
@@ -1345,45 +1341,141 @@ fn know(w: &World, q: u8, person: bool, target: PersonId, here: SettleId) -> (i3
 // ----- cost ------------------------------------------------------------------------------------------
 
 /// Mana a composition costs under a set of laws (the true ones, or the theory).
+/// Mana a composition costs an ordinary practitioner on rested ordinary
+/// land, under a set of laws (the true ones, or the theory). Hundredths of a unit.
 pub fn cost_under(l: &LawParams, c: &Comp, e: &Effects, day: Day) -> i32 {
     if c.quantity == Q_MANA {
         match c.op {
             O_ADD => return e.changes.iter().map(|x| if let Change::LandMana { by, .. } = x { (*by).max(0) } else { 0 }).sum::<i32>().max(1),
-            O_MOVE => return 200 * c.power as i32,
+            O_MOVE => return 500 * c.power as i32,
             _ => {}
         }
     }
     let base = *l.base.get(c.quantity as usize).unwrap_or(&50) as i64;
-    let x = base * l.scope[c.scope as usize] as i64 * l.dur[c.duration as usize] as i64 * l.power[(c.power - 1).min(2) as usize] as i64 * l.op[c.op as usize] as i64 / 1000;
+    let x = base * l.scope[c.scope as usize] as i64 * l.dur[c.duration as usize] as i64 * l.power[(c.power - 1).min(2) as usize] as i64 * l.op[c.op as usize] as i64 / 10_000;
     let season = l.season[(day.rem_euclid(DAYS_PER_YEAR) / DAYS_PER_SEASON) as usize % 4] as i64;
     let novelty = 100 + e.novelty.max(0) as i64;
-    (x * season / 100 * novelty / 100).clamp(1, 50_000_000) as i32
+    (x * season / 100 * novelty / 100).clamp(1, 1_500_000_000) as i32
 }
 
-/// What the caster can draw from the land for one working (per place).
-fn land_draw(w: &World, ps: &[SettleId], truth: bool) -> Vec<(SettleId, i32)> {
-    let lvl = grasp_of(&w.player.grasp, Q_MANA) as i32;
+// ----- casters -----------------------------------------------------------------------------------------
+
+/// Who casts: the player, a person of the world, or a power behind a shrine.
+/// All go through the same interpreter and the same laws; they differ in
+/// what they understand, how finely they perceive, and what they hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caster {
+    Player,
+    Npc(PersonId),
+    Power(u16),
+}
+
+/// The caster's level (0..=5) in a topic.
+pub fn level_of(w: &World, k: Caster, topic: u8) -> u8 {
+    match k {
+        Caster::Player => grasp_of(&w.player.grasp, topic),
+        Caster::Npc(p) => w.p(p).gift.as_deref().map_or(0, |g| {
+            let u = (g.understanding / 1000).min(5) as u8;
+            if topic == T_PRECISION {
+                (((g.sight as u16 + g.understanding / 100) / 25).min(5)) as u8
+            } else {
+                u
+            }
+        }),
+        Caster::Power(_) => 5,
+    }
+}
+
+pub fn sight_of(w: &World, k: Caster) -> u8 {
+    match k {
+        Caster::Player => w.player.sight,
+        Caster::Npc(p) => w.p(p).gift.as_deref().map_or(0, |g| g.sight),
+        Caster::Power(_) => 100,
+    }
+}
+
+pub fn mana_of(w: &World, k: Caster) -> i32 {
+    match k {
+        Caster::Player => w.player.mana,
+        Caster::Npc(p) => w.p(p).gift.as_deref().map_or(0, |g| g.mana),
+        Caster::Power(i) => w.powers.get(i as usize).map_or(0, |x| x.store),
+    }
+}
+
+pub fn set_mana_of(w: &mut World, k: Caster, v: i32) {
+    set_mana(w, k, v)
+}
+
+fn set_mana(w: &mut World, k: Caster, v: i32) {
+    match k {
+        Caster::Player => w.player.mana = v.max(0),
+        Caster::Npc(p) => {
+            if let Some(g) = w.pm(p).gift.as_mut() {
+                g.mana = v.max(0);
+            }
+        }
+        Caster::Power(i) => {
+            if let Some(x) = w.powers.get_mut(i as usize) {
+                x.store = v.max(0);
+            }
+        }
+    }
+}
+
+/// The most the caster can hold (gathered mana may fill them to twice that).
+pub fn vessel_of(w: &World, k: Caster) -> i32 {
+    match k {
+        Caster::Player => w.player.mana_max,
+        Caster::Npc(p) => w.p(p).gift.as_deref().map_or(0, |g| g.vessel),
+        Caster::Power(i) => w.powers.get(i as usize).map_or(0, |x| x.store.max(1)),
+    }
+}
+
+/// Permille of the ordinary cost this caster pays for this composition.
+pub fn efficiency_for(w: &World, k: Caster, c: &Comp) -> i32 {
+    let lvl = level_of(w, k, c.quantity).min(level_of(w, k, T_OP + c.op));
+    crate::mana::efficiency(lvl, sight_of(w, k))
+}
+
+/// What this caster pays for this working here (from the laws they reckon with).
+pub fn cost_for(w: &World, k: Caster, here: SettleId, l: &LawParams, c: &Comp, e: &Effects) -> i32 {
+    let base = cost_under(l, c, e, w.day) as i64;
+    if c.quantity == Q_MANA && matches!(c.op, O_ADD | O_MOVE) {
+        return base as i32;
+    }
+    (base * efficiency_for(w, k, c) as i64 / 1000 * crate::mana::cost_factor(w, here) as i64 / 1000).clamp(1, 1_500_000_000) as i32
+}
+
+/// What the caster can draw from the land for one working (per place):
+/// drawing is a craft of its own (one who knows nothing of mana draws nothing).
+fn land_draw(w: &World, k: Caster, ps: &[SettleId], truth: bool) -> Vec<(SettleId, i32)> {
+    let lvl = level_of(w, k, Q_MANA) as i64;
     ps.iter()
         .map(|&s| {
             let l = if truth { law_at(w, s) } else { theory_at(w, s) };
-            (s, (w.s(s).mana.max(0) as i64 * l.draw as i64 / 1000 * (5 + lvl) as i64 / 10) as i32)
+            (s, if lvl == 0 { 0 } else { (w.s(s).mana.max(0) as i64 * l.draw as i64 / 1000 * (5 + lvl) / 10) as i32 })
         })
         .collect()
 }
 
-/// How the cost would be paid: (from the caster, from each place's land). None if it cannot be.
-fn pay(w: &World, c: &Comp, cost: i32, truth: bool) -> Option<(i32, Vec<(SettleId, i32)>)> {
-    let ps = places(w, c.scope);
-    let avail = land_draw(w, &ps, truth);
+/// How the cost would be paid: (from the caster, from each place's land).
+/// The vessel pays first; only what it cannot hold is drawn from the land
+/// (a small working never touches the well). `lean` (hiding) draws the land
+/// as an ordinary practitioner would have had to. None if it cannot be paid.
+fn pay_by(w: &World, k: Caster, here: SettleId, c: &Comp, cost: i32, lean: i32, truth: bool) -> Option<(i32, Vec<(SettleId, i32)>)> {
+    let ps = places_at(w, here, c.scope);
+    let avail = land_draw(w, k, &ps, truth);
     let land_total: i32 = avail.iter().map(|x| x.1).sum();
-    let mine = w.player.mana.max(0);
+    let mine = mana_of(w, k).max(0);
     if (mine as i64 + land_total as i64) < (cost as i64) || c.quantity == Q_MANA && c.op == O_MOVE && mine < cost {
         return None;
     }
-    // large workings lean on the land first (up to half); small ones on the caster
-    let from_land_first = if c.person_level() || c.quantity == Q_MANA { 0 } else { (cost / 2).min(land_total) };
-    let mut self_part = (cost - from_land_first).min(mine);
+    let mut self_part = cost.min(mine);
     let mut land_part = cost - self_part;
+    if lean > land_part {
+        land_part = lean.min(land_total);
+        self_part = (cost - land_part).max(0);
+    }
     if land_part > land_total {
         land_part = land_total;
         self_part = cost - land_part;
@@ -1419,6 +1511,10 @@ fn pay(w: &World, c: &Comp, cost: i32, truth: bool) -> Option<(i32, Vec<(SettleI
     Some((self_part, out))
 }
 
+fn pay(w: &World, c: &Comp, cost: i32, truth: bool) -> Option<(i32, Vec<(SettleId, i32)>)> {
+    pay_by(w, Caster::Player, w.player.loc, c, cost, 0, truth)
+}
+
 // ----- the mage's own expectation -------------------------------------------------------------------
 
 /// What the mage expects before casting: from their theory, not the truth.
@@ -1436,7 +1532,7 @@ pub fn expect(w: &World, c: &Comp, a: &Args) -> Expectation {
     let here = w.player.loc;
     let th = theory_at(w, here);
     let Ok(e) = effects(w, c, a) else { return Expectation { effects: None, cost: 0, sense: 2, from_self: 0, from_land: 0 } };
-    let cost = cost_under(th, c, &e, w.day);
+    let cost = cost_for(w, Caster::Player, here, th, c, &e);
     let seen = w.player.notebook.iter().any(|o| o.kind == 0 && o.outcome == 0 && o.comp.op == c.op && o.comp.quantity == c.quantity && o.comp.scope == c.scope) || w.player.grimoire.iter().any(|s| s.comp.op == c.op && s.comp.quantity == c.quantity && s.comp.scope == c.scope);
     let grip = gripped(th, c.quantity) || e.beyond.is_some();
     let (sense, fs, fl) = match pay(w, c, cost, false) {
@@ -1460,7 +1556,12 @@ pub struct How {
     pub send_away: bool,
     /// Worked through a thing the caster left in the house earlier.
     pub proxy: bool,
+    /// Hiding the degree: 0 not at all, 1 draw the land as an ordinary mage
+    /// would have had to (the land pays for it), 2 a long rite over three days.
+    pub hide: u8,
 }
+
+pub const HIDES: [(&str, &str); 3] = [("none", "隠さない"), ("land", "土地から汲んで帳尻を合わせる"), ("slow", "三日がかりの儀式に見せる")];
 
 pub const VENUES: [(&str, &str); 6] = [("beside", "その人のそば"), ("house", "家の中"), ("field", "畑"), ("shrine", "祠"), ("road", "道端"), ("outside", "村の外")];
 
@@ -1496,12 +1597,16 @@ pub fn true_cause(w: &World, c: &Comp, a: &Args, how: &How) -> (Cause, Option<Ef
                 // lent the domain, and still nothing here for it to act on
                 Some(_) if e.changes.is_empty() => return (Cause::NothingThere, None, 0, None),
                 Some(i) => disp = Some(i),
-                None => return (Cause::Law, Some(e.clone()), cost_under(law, c, e, w.day), None),
+                None => return (Cause::Law, Some(e.clone()), cost_for(w, Caster::Player, here, law, c, e), None),
             }
         }
     }
     let Ok(e) = eff else { return (Cause::NothingThere, None, 0, None) };
-    let mut cost = cost_under(law, c, &e, w.day);
+    if c.quantity == Q_MANA && c.op == O_MOVE && w.player.mana >= w.player.mana_max * 2 {
+        // what can be gathered is bounded by what the caster can hold
+        return (Cause::NothingThere, None, 0, None);
+    }
+    let mut cost = cost_for(w, Caster::Player, here, law, c, &e);
     if how.proxy || how.venue == 5 {
         cost = cost * 3 / 2;
     }
@@ -1552,17 +1657,25 @@ pub fn cast(w: &mut World, c: Comp, a: Args, how: How) -> Result<Cast, String> {
     let outcome = outcome_of(cause);
     let slot = how.slot.min(3);
     w.player.slot = slot;
+    // what an ordinary practitioner would have had to spend, here
+    let ordinary = eff.as_ref().map_or(0, |e| (cost_under(law_at(w, here), &c, e, w.day) as i64 * crate::mana::cost_factor(w, here) as i64 / 1000) as i32);
+    let lean = if how.hide == 1 { ordinary } else { 0 };
+    if how.hide == 2 && outcome == Outcome::Took {
+        // the long rite: two days of it before the working itself
+        w.step(2);
+        w.player.slot = slot;
+    }
     let mut drawn = 0;
     let mut land = 0;
     let mut spilled_on = PersonId::NONE;
     let take = |w: &mut World, amount: i32| -> (i32, i32) {
         // draw up to `amount`, from the caster and the land as `pay` would
         let amount = amount.max(0);
-        let (sp, lp) = match pay(w, &c, amount, true) {
+        let (sp, lp) = match pay_by(w, Caster::Player, here, &c, amount, lean, true) {
             Some(x) => x,
             None => {
                 let ps = places(w, c.scope);
-                let avail = land_draw(w, &ps, true);
+                let avail = land_draw(w, Caster::Player, &ps, true);
                 (w.player.mana.max(0), avail)
             }
         };
@@ -1588,6 +1701,7 @@ pub fn cast(w: &mut World, c: Comp, a: Args, how: How) -> Result<Cast, String> {
             if let Some(i) = disp {
                 spend_dispensation(w, i, id);
             }
+            crate::gift::peers_notice(w, id, &c, sp, l, ordinary, &how);
         }
         Outcome::Nothing => {
             id = attempt(w, &c, &a, outcome, &how, PersonId::NONE);
@@ -1715,6 +1829,11 @@ fn spend_dispensation(w: &mut World, i: usize, deed: EventId) {
 
 /// Change the world: one primitive at a time, with the deed as the cause of what follows.
 pub fn apply(w: &mut World, deed: EventId, c: &Comp, e: &Effects) {
+    apply_by(w, Caster::Player, deed, c, e)
+}
+
+/// The same, for any caster (gathered mana goes to the one who gathered it).
+pub fn apply_by(w: &mut World, k: Caster, deed: EventId, c: &Comp, e: &Effects) {
     let day = w.day;
     for ch in &e.changes {
         match ch {
@@ -1907,11 +2026,12 @@ pub fn apply(w: &mut World, deed: EventId, c: &Comp, e: &Effects) {
             }
             Change::LandMana { s, by } => {
                 let st = w.sm(*s);
-                st.mana = (st.mana + by).clamp(0, st.mana_base * 2);
+                st.mana = (st.mana as i64 + *by as i64).clamp(0, st.mana_base as i64 * 2) as i32;
             }
             Change::SelfMana { by } => {
-                let cap = w.player.mana_max * 2;
-                w.player.mana = (w.player.mana + by).clamp(0, cap);
+                let cap = vessel_of(w, k).saturating_mul(2);
+                let now = mana_of(w, k);
+                set_mana(w, k, (now.saturating_add(*by)).clamp(0, cap));
             }
             Change::Steady { s } => {
                 let st = w.sm(*s);
@@ -1996,9 +2116,13 @@ fn heal(w: &mut World, p: PersonId, kind: u8) {
         }
         return;
     }
-    let Health::Ill { outcome, outcome_day, .. } = w.p(p).health else { return };
+    let Health::Ill { outcome, outcome_day, severity, .. } = w.p(p).health else { return };
+    // eased, a body near its end gets a second chance: the crisis is put off,
+    // and sometimes it turns (the worse the illness, the less often)
+    let turns = outcome == Outcome2::Die && kind == 0 && Rng::keyed(w.seed, p.0 as u64, day as i64, P::EASE).permille(if severity >= 3 { 180 } else { 350 });
     let (o, d) = match kind {
-        0 => (if outcome == Outcome2::RecoverFrail { Outcome2::Recover } else { outcome }, if outcome == Outcome2::Die { outcome_day + 12 } else { (day + 1).min(outcome_day) }),
+        0 if turns => (Outcome2::RecoverFrail, outcome_day.max(day + 3)),
+        0 => (if outcome == Outcome2::RecoverFrail { Outcome2::Recover } else { outcome }, if outcome == Outcome2::Die { outcome_day + 8 } else { (day + 1).min(outcome_day) }),
         4 => (Outcome2::RecoverFrail, outcome_day),
         _ => (Outcome2::Recover, if outcome == Outcome2::Die { (day + 3).min(outcome_day.max(day + 1)) } else { (day + 1).min(outcome_day) }),
     };
@@ -2315,21 +2439,7 @@ pub fn substance_short(s: &Substance) -> String {
 /// Once a day: mana comes back to the caster and to the land.
 pub fn daily(w: &mut World) {
     let day = w.day;
-    if w.player.mana_max > 0 {
-        let l = law_at(w, w.player.loc).regen_self as i32;
-        let max = w.player.mana_max;
-        if w.player.mana < max {
-            w.player.mana = (w.player.mana + max * l / 1000).min(max);
-        }
-    }
-    for i in 0..w.settlements.len() {
-        let s = SettleId::from_ix(i);
-        let (mana, base) = (w.s(s).mana, w.s(s).mana_base);
-        if mana < base {
-            let r = law_at(w, s).regen_land as i32;
-            w.sm(s).mana = (mana + (base * r / 1000).max(1)).min(base);
-        }
-    }
+    crate::mana::daily(w);
     w.laws.local.retain(|l| l.until == 0 || l.until >= day);
     if w.substances.len() > NATURAL.len() {
         matter_daily(w);
@@ -2338,15 +2448,7 @@ pub fn daily(w: &mut World) {
 
 /// The land's mana, as the caster feels it standing there.
 pub fn land_words(w: &World, s: SettleId) -> &'static str {
-    let st = w.s(s);
-    let r = st.mana * 100 / st.mana_base.max(1);
-    match r {
-        x if x > 110 => "土地の気が、溢れるほどに満ちている。足もとがかすかに温い。",
-        90..=110 => "土地の気は満ちている。",
-        60..=89 => "土地の気は、いつもより少し浅い。",
-        30..=59 => "土地の気が薄れている。井戸の水が重たく、火の起こりが鈍い。",
-        _ => "土地の気が抜けている。空気が乾いた紙のように軽く、鳥が鳴かない。",
-    }
+    crate::mana::land_felt(w, s, w.player.sight.max(60))
 }
 
 /// The caster's own reserve, as they feel it.
@@ -2684,7 +2786,7 @@ pub fn observation_text(w: &World, o: &Observation) -> String {
                 _ => "気が足りないかもしれないと思っていた。",
             };
             let cost = if o.drawn + o.land_drawn > 0 {
-                let felt = |x: i32| if x >= 30_000 { "ごっそりと" } else if x >= 8_000 { "かなり" } else if x >= 1_500 { "いくらか" } else { "わずかに" };
+                let felt = |x: i32| if x >= 300_000 { "ごっそりと" } else if x >= 50_000 { "かなり" } else if x >= 5_000 { "いくらか" } else { "わずかに" };
                 let mut s = format!("身の内の気が{}減った。", felt(o.drawn));
                 if o.land_drawn > 0 {
                     s.push_str(&format!("土地の気も{}吸い上げた。", felt(o.land_drawn)));

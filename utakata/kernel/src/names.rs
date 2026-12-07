@@ -65,7 +65,7 @@ pub struct Sounds {
 /// Culture 0: the forest-and-hill folk of the north-west. Short, firm sounds.
 /// Culture 1: the coast folk of the south. Long vowels, soft endings.
 /// Culture 2: the mountain folk of the east. Sibilants and hard stops.
-pub const SOUNDS: [Sounds; 3] = [
+pub const SOUNDS: [Sounds; 4] = [
     Sounds {
         open: &["ミレ", "グレ", "ブラ", "フリ", "テオ", "ハイ", "ブリ", "エダ", "イダ", "レナ", "ヴィダ", "トビ", "ロヴィ", "ユタ", "ヘダ", "アデ", "オディ", "ルイ", "ヨナ", "ゼルマ"],
         closed: &[
@@ -115,6 +115,22 @@ pub const SOUNDS: [Sounds; 3] = [
         place_any: &["ヴォ", "グラド", "ニツァ", "スク", "ヴィツェ", "ゴラ"],
         place_open: &["ーヴァ", "ンスク"],
         realm_suffix: "王国",
+    },
+    Sounds {
+        open: &[
+            "セレ", "イリ", "アエ", "ラウ", "フィ", "ミエ", "ウェ", "ナイ", "ティ", "エリ", "オリ", "シア", "ルア", "ヴェ", "イナ", "アリ", "ネイ", "ユエ", "ソウ", "カエ",
+            "リュ", "メイ", "サエ", "ノア", "ヒエ", "トゥイ", "ファエ", "ラシ", "ウィロ", "エア", "ニア", "シェ", "イオ", "ミレイ", "ヴィエ", "ハウ",
+        ],
+        closed: &["エル", "シル", "イル", "ラン", "フェン", "ティル", "アウル", "ミン", "セン", "ヴェン", "イェン", "ネル", "ウィン", "ソル", "カイル", "ファル"],
+        male_any: &["ディス", "リオン", "ヴェン", "ラス", "ウィン", "セル", "ドール", "ミアス", "ノール", "テイン", "ガス", "ヴィル"],
+        male_open: &["ン", "ル", "ス", "ド"],
+        female_any: &["ウェ", "リエ", "ネア", "シェ", "ミア", "ティア", "ウィエ", "セア", "ヴィア", "ネス", "リン", "エラ"],
+        female_open: &["ル", "ン", "ナ", "イ"],
+        house_any: &["リエン", "ヴァス", "ウェル", "ネイル", "ロウエ", "ティエ", "ミリス", "ファイン", "セイル", "オウェ"],
+        house_open: &["ンド", "ーレ"],
+        place_any: &["リン", "ウェ", "シエ", "ローリ", "ネス", "ヴァイ"],
+        place_open: &["ーレ", "ンナ"],
+        realm_suffix: "の森",
     },
 ];
 
@@ -179,7 +195,7 @@ fn assemble(rng: &mut Rng, open: &[&str], closed: &[&str], end_any: &[&str], end
 }
 
 pub fn make_given(rng: &mut Rng, culture: u8, sex: Sex) -> String {
-    let s = &SOUNDS[culture as usize % 3];
+    let s = &SOUNDS[culture as usize % SOUNDS.len()];
     match sex {
         Sex::Male => assemble(rng, s.open, s.closed, s.male_any, s.male_open, 2, 5),
         Sex::Female => assemble(rng, s.open, s.closed, s.female_any, s.female_open, 2, 5),
@@ -187,12 +203,12 @@ pub fn make_given(rng: &mut Rng, culture: u8, sex: Sex) -> String {
 }
 
 pub fn make_house(rng: &mut Rng, culture: u8) -> String {
-    let s = &SOUNDS[culture as usize % 3];
+    let s = &SOUNDS[culture as usize % SOUNDS.len()];
     assemble(rng, s.open, s.closed, s.house_any, s.house_open, 3, 6)
 }
 
 pub fn make_place(rng: &mut Rng, culture: u8) -> String {
-    let s = &SOUNDS[culture as usize % 3];
+    let s = &SOUNDS[culture as usize % SOUNDS.len()];
     assemble(rng, s.open, s.closed, s.place_any, s.place_open, 2, 5)
 }
 
@@ -202,7 +218,7 @@ pub const HOUSE_POOL: usize = 64;
 /// Generate the name stock of every culture.
 pub fn build_cultures(seed: u64, house_names: &mut Vec<String>) -> Vec<Culture> {
     let mut out = Vec::new();
-    for c in 0..3u8 {
+    for c in 0..SOUNDS.len() as u8 {
         let mut rng = Rng::keyed(seed, c as u64, 0, P::GEN_NAMES);
         let mut male: Vec<String> = Vec::new();
         let mut female: Vec<String> = Vec::new();
@@ -245,6 +261,16 @@ pub fn name_taken(w: &World, settle: SettleId, house: u16, given: &str) -> bool 
     })
 }
 
+fn name_hash(s: &str) -> u64 {
+    // FNV-1a
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    h ^ (h >> 29)
+}
+
 /// Whether any living resident of `settle` carries this given name.
 pub fn given_in_use(w: &World, settle: SettleId, given: &str) -> bool {
     w.s(settle).residents.iter().any(|&r| w.p(r).given == given)
@@ -267,12 +293,18 @@ pub fn pick_given(w: &World, rng: &mut Rng, culture: u8, sex: Sex, settle: Settl
         name = pool[rng.below(pool.len() as u32) as usize].clone();
     }
     // go through the whole stock for a name nobody living here carries
-    let mut used: Vec<&str> = w.s(settle).residents.iter().map(|&r| w.p(r).given.as_str()).collect();
-    used.sort_unstable();
+    // (a bit per name hash: a name whose bit is clear is surely not in use;
+    // one whose bit is set is skipped, in use or not)
+    let mut used = [0u64; 128];
+    for &r in &w.s(settle).residents {
+        let h = name_hash(&w.p(r).given);
+        used[(h >> 6) as usize & 127] |= 1 << (h & 63);
+    }
     let start = rng.below(pool.len() as u32) as usize;
     for k in 0..pool.len() {
         let cand = &pool[(start + k) % pool.len()];
-        if used.binary_search(&cand.as_str()).is_err() {
+        let h = name_hash(cand);
+        if used[(h >> 6) as usize & 127] & (1 << (h & 63)) == 0 {
             return cand.clone();
         }
     }

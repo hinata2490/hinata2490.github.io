@@ -50,6 +50,8 @@ pub fn generate_with(seed: u64, preroll_years: i32) -> World {
         player: Player::at(SettleId(0), 0),
         laws: Laws::default(),
         substances: Vec::new(),
+        workings: Vec::new(),
+        powers: Vec::new(),
         tally: Default::default(),
     };
     lay_out(&mut w);
@@ -57,9 +59,11 @@ pub fn generate_with(seed: u64, preroll_years: i32) -> World {
     for i in 0..w.settlements.len() {
         found(&mut w, SettleId::from_ix(i));
     }
+    crate::magic::seed_world(&mut w);
+    crate::gift::seed_founders(&mut w);
+    crate::powers::seed(&mut w);
     economy::new_year(&mut w); // year 0: weather, capacity
     w.step(preroll_years * 360);
-    crate::magic::seed_world(&mut w);
     crate::mage::place_player(&mut w);
     w
 }
@@ -116,6 +120,13 @@ fn blank_settlement(id: SettleId, name: String, kind: SettleKind, x: i32, y: i32
         mana: 0,
         mana_base: 0,
         held_weather: None,
+        land: 1,
+        spring: 1000,
+        wound: 0,
+        wound_how: 0,
+        wound_event: EventId::NONE,
+        power: NONE_POWER,
+        seen_fill: 1000,
     }
 }
 
@@ -149,7 +160,7 @@ fn lay_out(w: &mut World) {
         };
         let town = SettleId::from_ix(w.settlements.len());
         let name = place_name(&mut rng, culture);
-        w.realms.push(Realm { id: realm, name: format!("{}{}", name, names::SOUNDS[culture as usize].realm_suffix), capital: town });
+        w.realms.push(Realm { id: realm, name: format!("{}{}", name, names::SOUNDS[culture as usize].realm_suffix), capital: town, store: 0 });
         w.settlements.push(blank_settlement(town, name, SettleKind::Town, tx, ty, realm, culture, town_terrain));
         let n_sat = 3 + rng.below(2) as usize;
         let hamlet = if rng.permille(700) { rng.below(n_sat as u32) as usize } else { usize::MAX };
@@ -178,6 +189,16 @@ fn lay_out(w: &mut World) {
         }
         satellites.push(sats);
     }
+    // The elves' settlement in the old forest beyond the north-western march,
+    // older than any realm; nominally within the march's reach.
+    let elf = {
+        let mut rng = Rng::keyed(seed, 99, 0, P::GEN_MAP);
+        let (cx, cy, _) = REALMS[0];
+        let id = SettleId::from_ix(w.settlements.len());
+        let name = place_name(&mut rng, crate::folk::ELF_CULTURE);
+        w.settlements.push(blank_settlement(id, name, SettleKind::Hamlet, cx - 175 + rng.range(-15, 15), cy - 215 + rng.range(-15, 15), RealmId(0), crate::folk::ELF_CULTURE, Terrain::Forest));
+        id
+    };
     // Routes: every satellite to its town; neighbouring satellites when close;
     // each pair of realms joined through their closest settlements.
     let days_between = |a: &Settlement, b: &Settlement| -> u8 {
@@ -204,8 +225,8 @@ fn lay_out(w: &mut World) {
     for r1 in 0..3 {
         for r2 in r1 + 1..3 {
             let mut best: Option<(i32, SettleId, SettleId)> = None;
-            for a in w.settlements.iter().filter(|s| s.realm.0 == r1) {
-                for b in w.settlements.iter().filter(|s| s.realm.0 == r2) {
+            for a in w.settlements.iter().filter(|s| s.realm.0 == r1 && s.culture < 3) {
+                for b in w.settlements.iter().filter(|s| s.realm.0 == r2 && s.culture < 3) {
                     let d = dist(a, b);
                     if best.map_or(true, |(bd, _, _)| d < bd) {
                         best = Some((d, a.id, b.id));
@@ -216,6 +237,10 @@ fn lay_out(w: &mut World) {
                 link(w, a, b);
             }
         }
+    }
+    // one path out of the old forest: to the nearest settlement of the march
+    if let Some(near) = w.settlements.iter().filter(|s| s.realm.0 == 0 && s.id != elf).min_by_key(|s| (dist(s, w.s(elf)), s.id)).map(|s| s.id) {
+        routes.push(Route { a: near.min(elf), b: near.max(elf), days: 3 });
     }
     routes.sort_by_key(|r| (r.a, r.b));
     w.routes = routes;
@@ -318,13 +343,13 @@ fn found(w: &mut World, s: SettleId) {
         let given = names::pick_given(w, rng, culture, sex, s, house);
         let traits = life::random_traits(rng);
         let frailty = rng.bell(0, 30).clamp(-100, 100) as i8;
-        let born = -(age * 360) - rng.below(360) as i32;
+        let born = -(crate::folk::years_for(crate::folk::folk_of_culture(culture), age) * 360) - rng.below(360) as i32;
         let id = households::create_person(w, NewPerson { given, house, sex, born, mother, father, born_in: SettleId::NONE, culture, traits, frailty }, h);
         w.pm(id).adult = age >= 16;
         id
     };
     while w.pop(s) < target {
-        let house_culture = if rng.permille(900) { culture } else { rng.below(3) as u8 };
+        let house_culture = if rng.permille(900) || culture == crate::folk::ELF_CULTURE { culture } else { rng.below(3) as u8 };
         let house = names::pick_house(w, &mut rng, house_culture);
         let h = households::new_household(w, s, PersonId::NONE, house);
         let roll = rng.below(100);

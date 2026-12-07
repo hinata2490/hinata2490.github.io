@@ -1040,7 +1040,10 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
             let q = ev.a;
             let cause = ev.causes.iter().filter_map(|&c| w.log.get(c)).next().map(|e| e.kind);
             let tenths = kanji((q / 100).clamp(1, 9));
-            if q >= 1100 {
+            // drained land: what anyone could see in the ears
+            let thin = ev.reason == Reason::Magic;
+            let tail = if thin { "土の力が抜けたように、どの穂も軽かった。" } else { "" };
+            let text = if q >= 1100 {
                 [format!("この年は豊作で、{pl}の蔵は麦で満ちた。"), format!("穂は重く垂れ、{pl}は豊かな刈り入れを迎えた。")][v(2) as usize].clone()
             } else if q >= 850 {
                 [format!("{pl}の刈り入れは例年並みに終わった。"), format!("{pl}で刈り入れが済み、蔵に新麦が納められた。")][v(2) as usize].clone()
@@ -1052,6 +1055,7 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
                     Some(Blight) => "穂の病のせいで、",
                     Some(LongRain) => "長雨のせいで、",
                     Some(Drought) => "日照りのせいで、",
+                    _ if thin => "土の力が抜けたように穂が軽く、",
                     _ => "夏の天気がすぐれず、",
                 };
                 format!("{why}{pl}の刈り入れは例年の{tenths}割ほどにとどまった。")
@@ -1065,7 +1069,8 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
                     Some(Frost) => format!("遅霜に芽をやられ、{pl}の刈り入れは例年の{tenths}割ほどに終わった。"),
                     _ => format!("{pl}は凶作に見舞われ、刈り入れは例年の{tenths}割ほどに終わった。"),
                 }
-            }
+            };
+            if thin && !text.contains("土の力") { format!("{text}{tail}") } else { text }
         }
         ShortageBegan => {
             let harvest = cause_event(w, ev, Harvest);
@@ -1333,6 +1338,7 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
             }
         }
         Deed | Recognized | Remembrance | Promised | SpellTaught | Suspected | Confided | Credit | Sojourn | Attempt | Experiment | Matter | Pact => mage_event(w, ev, &at),
+        Working | Learned | Lost | Pupil | LandThin | SpringHurt | Noticed | Court | Prayer | Festival | Offer | Dwelt => crate::gift::event_text(w, ev, &at),
     }
 }
 
@@ -2790,7 +2796,7 @@ fn lore_body(w: &World, ev: &Event, here: SettleId, legend: bool) -> Option<Stri
                         format!("祠の神さまが{active}")
                     }
                 }
-                x if x == crate::mage::HEAVEN => format!("どういうわけか、{passive}"),
+                x if x == crate::mage::HEAVEN => format!("{}{passive}", ["どういうわけか、", "誰が何をしたというのでもなく、", "ある朝ふと気づくと、", "不思議なことに、"][ev.id.0 as usize % 4]),
                 x if x == lore::UNKNOWN_TRAVELLER => format!("通りがかりの旅の者が{active}"),
                 x if x.ix() < w.persons.len() => {
                     if info.harm {
@@ -2799,7 +2805,7 @@ fn lore_body(w: &World, ev: &Event, here: SettleId, legend: bool) -> Option<Stri
                         format!("{}の祈りが通じて、{passive}", who(x))
                     }
                 }
-                _ => format!("どういうわけか、{passive}"),
+                _ => format!("{}{passive}", ["どういうわけか、", "誰の手とも知れず、", "いつのまにか、"][ev.id.0 as usize % 3]),
             }
         }
         Recognized => format!("{}が、{}年前とまるで同じ顔の旅の者に出会った", who(a), kanji(ev.a.max(10))),

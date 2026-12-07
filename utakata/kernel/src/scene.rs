@@ -134,6 +134,17 @@ pub struct Scene {
     pub land: &'static str,
     #[serde(rename = "self")]
     pub self_: &'static str,
+    /// Those who practise magic here, as the place calls them ("治し手のゴイニカ").
+    pub mages: Vec<MageView>,
+    /// The power behind the shrine, as the place names it.
+    pub shrine: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MageView {
+    pub person: u32,
+    pub name: String,
+    pub role: &'static str,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -531,6 +542,18 @@ pub fn kind_key(k: EventKind) -> &'static str {
         Experiment => "experiment",
         Matter => "matter",
         Pact => "pact",
+        Working => "working",
+        Learned => "learned",
+        Lost => "working_lost",
+        Pupil => "pupil",
+        LandThin => "land_thin",
+        SpringHurt => "spring_hurt",
+        Noticed => "noticed",
+        Court => "court",
+        Prayer => "prayer",
+        Festival => "festival",
+        Offer => "offer",
+        Dwelt => "dwelt",
     }
 }
 
@@ -920,6 +943,8 @@ pub fn scene(w: &World, s: SettleId) -> Scene {
         approach: if s == w.player.loc && w.player.travelling.is_none() { crate::talk::approaches(w).into_iter().map(|(p, sc)| Approach { person: p.0, name: n::full_name(w, p), scene: sc }).collect() } else { Vec::new() },
         land: crate::magic::land_words(w, s),
         self_: crate::magic::self_words(w),
+        mages: crate::gift::practitioners(w, s).into_iter().map(|p| MageView { person: p.0, name: n::full_name(w, p), role: crate::gift::gift(w, p).map_or("", |g| crate::gift::role_name(g.role)) }).collect(),
+        shrine: crate::powers::power_at(w, s).map(|k| w.powers[k as usize].name.clone()),
     }
 }
 

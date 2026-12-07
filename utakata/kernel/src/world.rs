@@ -62,6 +62,12 @@ pub struct World {
     pub laws: Laws,
     #[serde(default)]
     pub substances: Vec<Substance>,
+    /// Named workings people know (taught, watched, lost).
+    #[serde(default)]
+    pub workings: Vec<Working>,
+    /// The powers behind the shrines.
+    #[serde(default)]
+    pub powers: Vec<Power>,
     #[serde(skip)]
     pub tally: Tally,
 }
@@ -218,6 +224,8 @@ impl World {
         economy::daily(self);
         self.run_queue();
         crate::mage::daily(self);
+        crate::gift::daily(self);
+        crate::powers::daily(self);
         self.tick_people();
         if doy == DAYS_PER_YEAR - 1 {
             economy::year_end(self);

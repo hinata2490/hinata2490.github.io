@@ -71,10 +71,13 @@ pub fn create_person(w: &mut World, np: NewPerson, h: HouseId) -> PersonId {
         beliefs: Vec::new(),
         memo: None,
         forgot: Vec::new(),
+        folk: crate::folk::folk_of_culture(np.culture),
+        gift: None,
     });
     insert_sorted(&mut w.hm(h).members, id);
     w.enlist(id);
     names::ensure_distinct(w, id);
+    crate::gift::endow(w, id);
     id
 }
 
@@ -687,7 +690,7 @@ pub fn migrate_family(w: &mut World, head: PersonId, reason: Reason, foe: Person
 }
 
 /// Mark a person as gone to the outside world.
-fn leave_region(w: &mut World, p: PersonId, follow: PersonId, reason: Reason, cause: EventId, sig: u8) -> EventId {
+pub fn leave_region(w: &mut World, p: PersonId, follow: PersonId, reason: Reason, cause: EventId, sig: u8) -> EventId {
     let day = w.day;
     let home = w.p(p).home;
     let spouse = w.p(p).spouse;
@@ -709,7 +712,7 @@ pub fn arrive(w: &mut World, s: SettleId, trade: Option<Occupation>, family: boo
     let day = w.day;
     let key = (s.0 as u64) << 8 | trade.map_or(0, |t| t as u64 + 1);
     let mut rng = Rng::keyed(w.seed, key, day as i64, P::IMMIGRANT);
-    let culture = if rng.permille(750) { w.s(s).culture } else { rng.below(3) as u8 };
+    let culture = if rng.permille(750) || w.s(s).culture == crate::folk::ELF_CULTURE { w.s(s).culture } else { rng.below(3) as u8 };
     let house = names::pick_house(w, &mut rng, culture);
     let invited = trade.is_some();
     let sex = if family || rng.permille(if invited { 750 } else { 550 }) { Sex::Male } else { Sex::Female };

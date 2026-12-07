@@ -271,8 +271,8 @@ fn begin_play(w: &mut World, loc: SettleId) {
     w.player = Player::at(loc, w.day);
     // a name from a culture not spoken here
     let mut rng = Rng::keyed(w.seed, 0, 0, P::MAGE_NAME);
-    let n = w.cultures.len().max(1) as u8;
-    let culture = (w.s(loc).culture + 1 + rng.below(n.max(2) as u32 - 1) as u8) % n;
+    // an elvish name: the traveller is an elf of the old forest
+    let culture = if w.cultures.len() > crate::folk::ELF_CULTURE as usize { crate::folk::ELF_CULTURE } else { (w.s(loc).culture + 1) % w.cultures.len().max(1) as u8 };
     let sex = if rng.permille(500) { Sex::Female } else { Sex::Male };
     let mut name = names::make_given(&mut rng, culture, sex);
     for _ in 0..20 {
@@ -285,12 +285,16 @@ fn begin_play(w: &mut World, loc: SettleId) {
     w.player.grasp = crate::magic::first_grasp();
     w.player.grimoire = crate::magic::first_grimoire();
     w.player.theory = crate::magic::first_theory();
-    w.player.mana_max = 60_000;
-    w.player.mana = 60_000;
+    // about five thousand times a village healer's full vessel (`docs/mana.md`)
+    w.player.mana_max = 500_000;
+    w.player.mana = 500_000;
+    w.player.sight = 100;
     w.player.slot = 2;
     w.player.stays.push(Stay { place: loc, from: w.day, to: 0, persona: 0 });
     let ev = w.ev(EventKind::Sojourn, loc).actor(PLAYER).a(0).b(-1).sig(0).reason(Reason::Custom);
     w.commit(ev);
+    crate::folk::place_kin(w);
+    crate::folk::past_visit(w);
 }
 
 /// The player reaches a settlement (after `travel`).
@@ -388,7 +392,8 @@ pub fn try_recognize(w: &mut World, p: PersonId, salt: i64) -> bool {
     let day = w.day;
     let Some(m) = memo(w, p) else { return false };
     let x = w.p(p);
-    if !x.present() || !x.health.is_up() || x.home != w.player.loc || day - m.last < 10 * DAYS_PER_YEAR || m.recognized > m.last || x.age_on(day) < 6 {
+    // (an elf does not wonder at an unchanged face)
+    if x.folk != 0 || !x.present() || !x.health.is_up() || x.home != w.player.loc || day - m.last < 10 * DAYS_PER_YEAR || m.recognized > m.last || x.age_on(day) < 6 {
         return false;
     }
     let same_name = persona_name(w, m.persona) == persona(w).name;

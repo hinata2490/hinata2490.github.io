@@ -6,13 +6,17 @@
 //! model that *voices* people) only read from it and submit validated actions.
 
 pub mod api;
+pub mod dwell;
 pub mod economy;
+pub mod folk;
+pub mod gift;
 pub mod events;
 pub mod households;
 pub mod ids;
 pub mod life;
 pub mod lore;
 pub mod mage;
+pub mod mana;
 pub mod magic;
 pub mod talk;
 pub mod metrics;
@@ -20,6 +24,7 @@ pub mod mind;
 pub mod model;
 pub mod names;
 pub mod narrate;
+pub mod powers;
 pub mod num;
 pub mod purposes;
 pub mod rng;

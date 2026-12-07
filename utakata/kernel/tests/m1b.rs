@@ -470,7 +470,9 @@ fn every_tie_reason_renders() {
             assert!(p["spouse"].is_null() && p["late_spouse"]["alive"] == false);
         }
     }
-    assert!(with_ties >= 100 && widows >= 3, "{with_ties} with ties, {widows} widowed");
+    // (the start village's size depends on the world; a quarter of its people hold ties)
+    let rows = people["rows"].as_array().unwrap().len() as u32;
+    assert!(with_ties * 4 >= rows && with_ties >= 50 && widows >= 3, "{with_ties} of {rows} with ties, {widows} widowed");
 }
 
 #[test]

@@ -119,7 +119,9 @@ fn main() {
         let ev = &w.log.events[r.event.ix()];
         println!("[結果] {} / {}", r.outcome.key(), n::render_event(w, ev));
         println!("[覚え書き] {}", magic::observation_text(w, w.player.notebook.last().unwrap()));
-        println!("[見た者] {}", ev.witnesses.iter().map(|&q| n::person_ref(w, q, n::RefStyle::Trade, w.day)).collect::<Vec<_>>().join("、"));
+        let names: Vec<String> = ev.witnesses.iter().take(3).map(|&q| n::person_ref(w, q, n::RefStyle::Trade, w.day)).collect();
+        let more = ev.witnesses.len().saturating_sub(3);
+        println!("[見た者] {}{}", names.join("、"), if more > 0 { format!("ほか{more}人") } else { String::new() });
         r
     };
     match mode.as_str() {

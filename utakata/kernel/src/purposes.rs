@@ -83,3 +83,18 @@ pub const STUDY: u32 = 99; // topic, day: a day of study, an experiment and its 
 pub const MATTER: u32 = 100; // substance, step: names, smiths, merchants
 pub const HARM_PICK: u32 = 101; // person, day: who a working on many falls on
 pub const PROPOSAL: u32 = 102; // deed, year: who proposes a remembrance day, who resists
+
+// the world with magic in it
+pub const EASE: u32 = 110; // patient, day: does an eased crisis turn
+pub const TALENT: u32 = 111; // person, 0: inborn talent and perception
+pub const NPC_WORK: u32 = 112; // caster, day: an ordinary mage's working (witnesses, spill)
+pub const TEACH: u32 = 113; // master x pupil, year: what is taught
+pub const STEAL: u32 = 114; // watcher, day: does a mage learn a working by watching
+pub const NOTICE: u32 = 115; // peer, deed: what a peer makes of the traveller's working
+pub const PURSUIT: u32 = 116; // realm, day: what a court does about the traveller
+pub const PRAYER: u32 = 117; // power x who, day: is a prayer answered
+pub const POWER: u32 = 118; // settlement, 0: the power behind a shrine
+pub const ELF: u32 = 119; // person / house, 0: the elves' settlement, the player's kin
+pub const DWELL: u32 = 120; // day: what a long stay brings
+pub const PAST: u32 = 121; // 0, 0: where the traveller passed through before play
+pub const COURT_DRAW: u32 = 122; // realm, year: a court's yearly draw on dense land
