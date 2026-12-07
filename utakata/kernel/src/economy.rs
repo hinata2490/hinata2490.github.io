@@ -664,6 +664,7 @@ pub fn fire(w: &mut World, s: SettleId) {
     w.hm(h).wealth -= loss;
     let ev = w.ev(EventKind::Fire, s).sig(3).actor(head).a(loss).b(h.0 as i32).reason(Reason::Chance);
     let burned = w.commit(ev);
+    w.sm(s).fire_event = burned;
     // a neighbour takes the burnt-out family in hand
     if w.present(head) {
         if let Some(helper) = mind::pick_helper(w, head) {

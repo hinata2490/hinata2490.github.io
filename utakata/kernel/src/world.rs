@@ -144,7 +144,7 @@ impl World {
         }
         let people = [ev.actor, ev.patient, ev.third];
         for (i, &p) in people.iter().enumerate() {
-            if p.is_some() && p != lore::UNKNOWN_TRAVELLER && !people[..i].contains(&p) {
+            if p.is_some() && p.ix() < self.persons.len() && !people[..i].contains(&p) {
                 self.persons[p.ix()].life.push(id);
             }
         }
@@ -213,6 +213,7 @@ impl World {
         }
         economy::daily(self);
         self.run_queue();
+        crate::mage::daily(self);
         self.tick_people();
         if doy == DAYS_PER_YEAR - 1 {
             economy::year_end(self);

@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>UTAKATA — paint.js gallery</title>
+<style>
+  body { margin: 0; padding: 24px 28px 60px; background: #e9e2d2; color: #2b2a28; font: 13px/1.5 Georgia, 'Hiragino Mincho ProN', serif; }
+  h1 { font-weight: normal; font-size: 20px; margin: 0 0 4px; letter-spacing: 0.05em; }
+  h2 { font-weight: normal; font-size: 15px; margin: 30px 0 10px; border-bottom: 1px solid #b9ae98; padding-bottom: 4px; }
+  .grid { display: grid; gap: 14px; }
+  figure { margin: 0; }
+  canvas { display: block; width: 100%; height: auto; box-shadow: 0 1px 4px rgba(60,45,30,.25); background: #f3ead6; }
+  figcaption { font-size: 11px; color: #6b6253; margin-top: 3px; }
+  .g4 { grid-template-columns: repeat(4, 1fr); }
+  .g3 { grid-template-columns: repeat(3, 1fr); }
+  .g2 { grid-template-columns: repeat(2, 1fr); }
+  section { max-width: 1640px; }
+  .rowlabel { font-size: 11px; color: #6b6253; }
+  #controls { margin: 8px 0 0; font-size: 12px; }
+  #controls label { margin-right: 10px; }
+</style>
+</head>
+<body>
+<h1>うたかた — 風景の版画 (paint.js)</h1>
+<div class="rowlabel">一つの場所が、季節・時刻・天気・出来事によって描き分けられる。すべて決定論的にコードで描画。</div>
+<div id="controls"><label><input type="checkbox" id="anim"> 動かす (tick)</label></div>
+
+<section id="hero"><h2>(f) hero — 1600 × 900</h2><div class="grid" id="g-hero"></div></section>
+<section id="seasons"><h2>(a) one village — 4 seasons × 4 hours</h2><div class="grid g4" id="g-seasons"></div></section>
+<section id="terrains"><h2>(b) six terrains, autumn dusk</h2><div class="grid g3" id="g-terrains"></div></section>
+<section id="weather"><h2>(c) weather</h2><div class="grid g4" id="g-weather"></div></section>
+<section id="flags"><h2>(d) events</h2><div class="grid g4" id="g-flags"></div></section>
+<section id="kinds"><h2>(e) hamlet / village / town</h2><div class="grid g3" id="g-kinds"></div></section>
+
+<script src="paint.js"></script>
+<script>
+(function () {
+  var views = [];
+  window.__paintTimes = [];
+  function add(gridId, w, h, params, caption) {
+    var fig = document.createElement('figure');
+    var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    var cap = document.createElement('figcaption');
+    fig.appendChild(cv); fig.appendChild(cap);
+    document.getElementById(gridId).appendChild(fig);
+    var v = UtakataPaint.paint(cv, params);
+    views.push(v);
+    window.__paintTimes.push({ caption: caption, w: w, h: h, ms: Math.round(v.ms) });
+    cap.textContent = caption + '  ·  ' + Math.round(v.ms) + ' ms';
+  }
+  var base = { seed: 4721, terrain: 'hill', kind: 'village', households: 90 };
+  function P(o) { var r = {}; for (var k in base) r[k] = base[k]; for (var k2 in o) r[k2] = o[k2]; return r; }
+
+  add('g-hero', 1600, 900, { seed: 90211, terrain: 'river', kind: 'village', households: 120, season: 'autumn', month: 9, day: 14, time: 'dusk', weather: 'clear', star: true }, 'river village, autumn dusk, the star');
+
+  var months = { spring: 3, summer: 6, autumn: 9, winter: 12 };
+  ['spring', 'summer', 'autumn', 'winter'].forEach(function (s) {
+    ['dawn', 'day', 'dusk', 'night'].forEach(function (t) {
+      add('g-seasons', 480, 200, P({ season: s, month: months[s], day: 15, time: t, weather: 'clear', star: true }), s + ' · ' + t);
+    });
+  });
+
+  var tseeds = { plain: 1203, hill: 4721, forest: 3308, coast: 7716, river: 90211, mountain: 5555 };
+  ['plain', 'hill', 'forest', 'coast', 'river', 'mountain'].forEach(function (t) {
+    add('g-terrains', 640, 270, { seed: tseeds[t], terrain: t, kind: 'village', households: 90, season: 'autumn', month: 9, day: 15, time: 'dusk', weather: 'clear', star: true }, t + ' · autumn dusk');
+  });
+
+  var W = [
+    ['clear', 'summer', 6, 'day'], ['cloud', 'autumn', 10, 'day'], ['rain', 'summer', 6, 'dusk'], ['snow', 'winter', 12, 'dusk'],
+    ['mist', 'spring', 3, 'dawn'], ['drought', 'summer', 7, 'day'], ['storm', 'autumn', 9, 'day']
+  ];
+  W.forEach(function (w, i) {
+    add('g-weather', 480, 200, { seed: [1203, 7716, 90211, 4721, 5555, 1203, 7716][i], terrain: ['plain', 'coast', 'river', 'hill', 'mountain', 'plain', 'coast'][i], kind: 'village', households: 80, season: w[1], month: w[2], time: w[3], weather: w[0], star: true }, w[0] + ' · ' + w[1] + ' ' + w[3]);
+  });
+
+  var F = [
+    ['shortage', { season: 'winter', month: 12, time: 'dusk' }],
+    ['mourning', { season: 'autumn', month: 10, time: 'day', weather: 'cloud' }],
+    ['festival', { season: 'summer', month: 7, time: 'night' }],
+    ['fire', { season: 'autumn', month: 10, time: 'night' }],
+    ['fireflies', { season: 'summer', month: 6, time: 'night' }],
+    ['harvest', { season: 'autumn', month: 8, time: 'day' }],
+    ['star', { season: 'winter', month: 12, time: 'night' }]
+  ];
+  F.forEach(function (f) {
+    var o = { seed: 3308, terrain: f[0] === 'fireflies' ? 'river' : 'forest', kind: 'village', households: 90, weather: 'clear', day: 15 };
+    if (f[0] === 'fireflies') o.seed = 90211;
+    if (f[0] === 'harvest' || f[0] === 'shortage') { o.seed = 1203; o.terrain = 'plain'; }
+    for (var k in f[1]) o[k] = f[1][k];
+    o[f[0]] = true;
+    add('g-flags', 480, 200, o, f[0]);
+  });
+
+  [['hamlet', 25], ['village', 110], ['town', 240]].forEach(function (k) {
+    add('g-kinds', 640, 270, { seed: 5555, terrain: 'mountain', kind: k[0], households: k[1], season: 'spring', month: 3, time: 'day', weather: 'clear' }, k[0] + ' (' + k[1] + ' households)');
+  });
+
+  var raf = 0, t0 = 0;
+  document.getElementById('anim').addEventListener('change', function (e) {
+    if (e.target.checked) { t0 = performance.now(); (function loop() { var t = (performance.now() - t0) / 1000; views.forEach(function (v) { if (v.animated) v.tick(t); }); raf = requestAnimationFrame(loop); })(); }
+    else { cancelAnimationFrame(raf); views.forEach(function (v) { v.tick(0); }); }
+  });
+  window.__paintDone = true;
+})();
+</script>
+</body>
+</html>

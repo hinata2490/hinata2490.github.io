@@ -68,3 +68,11 @@ pub const DEARTH: u32 = 83; // 0, year: does a bad year drag on into the next
 pub const BYNAME: u32 = 84; // person, 0: which by-name
 pub const KIN_VISIT: u32 = 85; // settlement, day: who goes visiting
 pub const HEALER: u32 = 86; // patient, day: which healer tends
+
+// the mage
+pub const MAGE_NAME: u32 = 90; // 0, 0: the default name the traveller gives
+pub const DEED_WITNESS: u32 = 91; // spell x target, day: who saw the working
+pub const ATTRIBUTION: u32 = 92; // deed event, day: whom the place credits
+pub const RECOGNIZE: u32 = 93; // person, day: does an old acquaintance know the unchanged face
+pub const TALK: u32 = 94; // speaker x line, day: which wording, which scene among equals
+pub const FEAST: u32 = 95; // settlement, year

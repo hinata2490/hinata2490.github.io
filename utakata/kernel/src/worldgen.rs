@@ -57,8 +57,7 @@ pub fn generate_with(seed: u64, preroll_years: i32) -> World {
     }
     economy::new_year(&mut w); // year 0: weather, capacity
     w.step(preroll_years * 360);
-    w.play_start = w.day;
-    place_player(&mut w);
+    crate::mage::place_player(&mut w);
     w
 }
 
@@ -502,10 +501,3 @@ fn set_founder_work(w: &mut World, p: PersonId, occ: Occupation, age: i32, rng: 
     }
 }
 
-/// The player starts in a mid-sized village.
-fn place_player(w: &mut World) {
-    let mut villages: Vec<(i32, SettleId)> = w.settlements.iter().filter(|s| s.kind == SettleKind::Village).map(|s| (s.residents.len() as i32, s.id)).collect();
-    villages.sort();
-    let loc = villages.get(villages.len() / 2).map(|&(_, id)| id).unwrap_or(SettleId(0));
-    w.player = Player { loc, arrived: w.day, travelling: None, met: Vec::new() };
-}

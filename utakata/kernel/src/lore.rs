@@ -125,7 +125,7 @@ pub fn has_body(kind: EventKind) -> bool {
     use EventKind::*;
     matches!(
         kind,
-        SettlementFounded | Died | Fire | Flood | Drought | LongRain | Blight | Frost | Hail | HardWinter | Harvest | ShortageBegan | ShortageEnded | Famine | Relief | EpidemicBegan | EpidemicEnded | RoadClosed | RoadReopened | Cleared | Quarrel | Reconciled | Helped | SuitRefused | WeddingCalledOff | Inherited | TakenIn | Arrived | Born
+        Deed | Recognized | Remembrance | Suspected | SettlementFounded | Died | Fire | Flood | Drought | LongRain | Blight | Frost | Hail | HardWinter | Harvest | ShortageBegan | ShortageEnded | Famine | Relief | EpidemicBegan | EpidemicEnded | RoadClosed | RoadReopened | Cleared | Quarrel | Reconciled | Helped | SuitRefused | WeddingCalledOff | Inherited | TakenIn | Arrived | Born
     )
 }
 
@@ -151,7 +151,7 @@ pub fn note(w: &mut World, id: EventId, rarity: u8) {
         return;
     }
     let (place, slot, day) = (ev.place, kind_slot(ev), ev.day);
-    let entry = if eligible(ev) { Some(Lore { event: id, var: Variant::TRUE, strength: salience(ev, rarity, 0), stage: Stage::Living, learned: day, via: PersonId::NONE, from: SettleId::NONE, hops: 0, rarity }) } else { None };
+    let entry = if ev.kind == EventKind::Deed { crate::mage::deed_lore(w, ev, rarity) } else if eligible(ev) { Some(Lore { event: id, var: Variant::TRUE, strength: salience(ev, rarity, 0), stage: Stage::Living, learned: day, via: PersonId::NONE, from: SettleId::NONE, hops: 0, rarity }) } else { None };
     let st = w.sm(place);
     if st.last_kind.len() < KIND_SLOTS {
         st.last_kind.resize(KIND_SLOTS, NEVER);
@@ -269,6 +269,9 @@ fn who_instead(w: &World, here: SettleId, ev: &Event, rng: &mut Rng) -> Option<P
 /// happened here: those who lived through the year would know better.
 pub fn mutate(w: &World, here: SettleId, l: &Lore, generation: bool, rng: &mut Rng) -> Variant {
     let ev = &w.log.events[l.event.ix()];
+    if ev.kind == EventKind::Deed {
+        return crate::mage::mutate_deed(w, here, l, generation, rng);
+    }
     let who = who_instead(w, here, ev, rng);
     let foreign = l.from.is_some() && ev.place != here;
     let origin_swap = ev.kind == EventKind::EpidemicBegan && w.settlements.len() > 2;
