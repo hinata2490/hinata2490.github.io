@@ -108,3 +108,6 @@ pub const ELF_DAY: u32 = 127; // elf, day: the elves' own life
 pub const ELF_WORK: u32 = 128; // elf, 0: an elf's long work
 pub const MISLAID: u32 = 129; // household, day: something cannot be found
 pub const LAND_CLAIM: u32 = 130; // settlement, year: who reaches for dense land
+pub const HAIL_SLOT: u32 = 131; // settlement, day: the part of the day a hailstorm fell in
+pub const POWER_AGE: u32 = 132; // power: how old a power is, and whom it answers to
+pub const COURT_TEXT: u32 = 133; // court x event: which wording of a court scene

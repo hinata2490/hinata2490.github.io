@@ -324,13 +324,31 @@ fn prayer_works_sometimes_for_reasons() {
 #[test]
 fn old_powers_offer_terms() {
     let mut w = start();
-    let old = w.powers.iter().position(|p| matches!(p.domain, powers::D_TIME | powers::D_DEATH)).expect("no old power");
-    let seat = w.powers[old].seat;
+    // time and death are few: not behind every shrine
+    let old: Vec<usize> = (0..w.powers.len()).filter(|&k| matches!(w.powers[k].domain, powers::D_TIME | powers::D_DEATH)).collect();
+    assert!(!old.is_empty() && old.len() <= 2, "old powers: {}", old.len());
+    assert!(old.iter().all(|&k| w.powers[k].elder && w.powers[k].wants != 0));
+    // a small power with no lord has nothing of time or death to lend, however long the vigil
+    let small = (0..w.powers.len()).find(|&k| !w.powers[k].elder && w.powers[k].liege == NONE_POWER).expect("no small power");
+    let sseat = w.powers[small].seat;
+    go(&mut w, sseat);
+    for a in 0..powers::ASKS.len() {
+        let r = powers::vigil(&mut w, mage::PLAYER, sseat, a, PersonId::NONE, EventId::NONE, 10);
+        assert!(r.offer.is_none(), "a village power offered what is not its own");
+    }
+    // an old one, at its own seat, after a vigil of some days
+    let k = old[0];
+    let seat = w.powers[k].seat;
     go(&mut w, seat);
+    let r = powers::pray(&mut w, mage::PLAYER, seat, 0, PersonId::NONE, EventId::NONE);
+    assert!(r.offer.is_none(), "an old power stirred for a single morning");
     let mut offered = None;
     for a in 0..powers::ASKS.len() {
-        let r = powers::pray(&mut w, mage::PLAYER, seat, a, PersonId::NONE, EventId::NONE);
+        let r = powers::vigil(&mut w, mage::PLAYER, seat, a, PersonId::NONE, EventId::NONE, 5);
         if r.offer.is_some() {
+            // the vigil and the voice are one happening
+            let text = n::render_event(&w, &w.log.events[r.event.ix()]);
+            assert!(!text.contains("何も起きなかった"), "{text}");
             offered = r.offer;
             break;
         }

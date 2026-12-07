@@ -485,6 +485,9 @@ pub fn person_ref(w: &World, id: PersonId, style: RefStyle, day: Day) -> String 
                 return name; // the by-name already says which one
             }
             let (occ, trade) = work_at(w, id, day);
+            if let Some(label) = known_as(w, id, occ, trade, day) {
+                return format!("{label}の{}", p.given);
+            }
             match occ {
                 Occupation::Child => {
                     let parent = if p.father.is_some() { p.father } else { p.mother };
@@ -500,6 +503,47 @@ pub fn person_ref(w: &World, id: PersonId, style: RefStyle, day: Day) -> String 
             }
         }
     }
+}
+
+/// What a grown person is known by when it is not their trade: a practitioner
+/// by the craft their neighbours come to them for (a guild or court mage is
+/// that first, whatever else they do), and an elf by their hand, their long
+/// work, or what their household lives on in the forest.
+fn known_as(w: &World, id: PersonId, occ: Occupation, trade: Occupation, day: Day) -> Option<String> {
+    use crate::gift as g;
+    let p = w.p(id);
+    if occ == Occupation::Child {
+        return None;
+    }
+    let elf = p.folk == crate::folk::ELF;
+    if let Some(gf) = p.gift.as_deref() {
+        if day >= gf.trained {
+            let hand = match gf.role {
+                g::R_COURT => Some("宮廷魔法使い"),
+                g::R_GUILD => Some("組合の魔法使い"),
+                g::R_WEATHER if occ != Occupation::ShrineKeeper => Some(if elf { "空読み" } else { "天気読み" }),
+                g::R_HEALER if occ != Occupation::Healer || elf => Some(if elf { "薬師" } else { "治し手" }),
+                g::R_HEDGE => Some(if elf { "まじない手" } else { "まじない師" }),
+                g::R_PUPIL if !elf => Some("魔法使いの弟子"),
+                _ => None,
+            };
+            if let Some(h) = hand {
+                return Some(h.to_string());
+            }
+        }
+    }
+    if !elf {
+        return None;
+    }
+    if day >= w.day - 30 {
+        if let Some(wk) = crate::elves::work_of(w, id) {
+            return Some(wk.kind.by.to_string());
+        }
+    }
+    Some(match occ {
+        Occupation::Apprentice => format!("{}見習い", crate::elves::livelihood(trade)),
+        o => crate::elves::livelihood(o).to_string(),
+    })
 }
 
 fn variant(w: &World, key: u64, n: u32) -> u32 {
@@ -3010,6 +3054,19 @@ pub fn deed_phrase(w: &World, ev: &Event) -> Option<(String, String)> {
     }
 }
 
+/// What no one in the world knows about a deed: whose working it was, when it
+/// was done unseen. Only for omniscient fields; public text never carries it.
+pub fn deed_aside(w: &World, ev: &Event) -> Option<String> {
+    if ev.kind != EventKind::Deed {
+        return None;
+    }
+    let info = crate::mage::deed_info(ev);
+    if info.seen || deed_phrase(w, ev).is_none() {
+        return None;
+    }
+    Some(format!("{}の術だった", traveller(w, info.persona)))
+}
+
 /// A deed as a chronicle sentence (without 。).
 fn deed_sentence(w: &World, ev: &Event, at: &str) -> String {
     let info = crate::mage::deed_info(ev);
@@ -3019,7 +3076,7 @@ fn deed_sentence(w: &World, ev: &Event, at: &str) -> String {
             if info.seen {
                 format!("{at}{who}が{active}")
             } else {
-                format!("{at}{passive}（誰も知らないが、{who}の術だった）")
+                format!("{at}{passive}")
             }
         }
         None => format!("{at}{who}が、誰にも気づかれずに術をひとつ使った"),
@@ -3033,12 +3090,7 @@ fn mage_event(w: &World, ev: &Event, at: &str) -> String {
     let (a, pt, th) = (ev.actor, ev.patient, ev.third);
     match ev.kind {
         Deed => {
-            let s = deed_sentence(w, ev, at);
-            if s.ends_with('）') {
-                s
-            } else {
-                format!("{s}。")
-            }
+            format!("{}。", deed_sentence(w, ev, at).trim_end_matches('。'))
         }
         Recognized => format!("{at}{}が、{}年前に会った{}の顔を見分けた。少しも老いていなかった。", tr(a), kanji(ev.a.max(10)), traveller(w, ev.b.max(0) as u8)),
         Remembrance => {

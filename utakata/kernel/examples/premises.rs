@@ -352,6 +352,33 @@ fn main() {
                 println!("{} spring {} fill {} harvest {} wound {}", n::sname(&w, s.id), s.spring, mana::fill(&w, s.id), mana::harvest_factor(&w, s.id), s.wound);
             }
         }
+        "powers" => old_powers(w),
         _ => story(w),
+    }
+}
+
+/// The powers: who is old, who answers to whom, and a vigil kept before each kind.
+fn old_powers(mut w: World) {
+    for (k, p) in w.powers.iter().enumerate() {
+        if p.elder || p.liege != NONE_POWER {
+            println!("[{k}] {} 古い:{} 主:{} 望み:{}", p.name, p.elder, w.powers.get(p.liege as usize).map_or("-".to_string(), |l| l.name.clone()), powers::WANTS[p.wants as usize].1);
+        }
+    }
+    let vassal = (0..w.powers.len()).find(|&k| w.powers[k].liege != NONE_POWER);
+    let small = (0..w.powers.len()).find(|&k| !w.powers[k].elder && w.powers[k].liege == NONE_POWER).unwrap();
+    let elder = (0..w.powers.len()).find(|&k| w.powers[k].elder).unwrap();
+    for (label, k, days) in [("村の祠に十日", Some(small), 10), ("里の梢の精に三日", vassal, 3), ("里の梢の精に八日", vassal, 8), ("古い方の座に五日", Some(elder), 5)] {
+        let Some(k) = k else { continue };
+        let seat = w.powers[k].seat;
+        w.player.loc = seat;
+        w.player.arrived = w.day;
+        let r = powers::vigil(&mut w, mage::PLAYER, seat, 1, PersonId::NONE, EventId::NONE, days);
+        println!("\n## {label}");
+        println!("{}", n::render_event(&w, &w.log.events[r.event.ix()]));
+        if let Some(i) = r.offer {
+            let o = w.log.events.iter().rev().find(|e| e.kind == EventKind::Offer).unwrap();
+            println!("{}", n::render_event(&w, o));
+            println!("{}", powers::terms_text(&w, i));
+        }
     }
 }

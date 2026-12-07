@@ -983,6 +983,18 @@ pub struct Power {
     pub answered: Day,
     /// Favour toward the traveller, -100..=100.
     pub favour: i8,
+    /// An old power: one whose domain lies beyond mortal craft (time, death).
+    /// There are very few, and they are not behind every shrine.
+    #[serde(default)]
+    pub elder: bool,
+    /// The older power this one answers to (`NONE_POWER`: none). A vassal can
+    /// carry its lord's word, never lend what is the lord's on its own.
+    #[serde(default = "no_power")]
+    pub liege: u16,
+    /// What an old power wants for itself (`powers::WANTS`; 0: nothing, and
+    /// then it deals with no one).
+    #[serde(default)]
+    pub wants: u8,
 }
 
 /// What peers have made of the traveller's degree, and what follows from it.

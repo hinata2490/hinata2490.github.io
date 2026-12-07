@@ -102,6 +102,11 @@ fn a_summons_can_be_answered_and_each_answer_has_consequences() {
     let i = base.player.pursuits.iter().position(|p| p.awaiting == court::A_SUMMONS).expect("no summons");
     let realm = base.player.pursuits[i].realm;
     let open = court::answers_open(&base, i);
+    // every open answer has words to show
+    for k in &open {
+        let t = court::answer_text(&base, i, k);
+        assert!(!t.is_empty() && !t.is_ascii(), "{k}: {t}");
+    }
     for k in ["go", "refuse", "stall", "lie", "bargain", "leave", "threaten"] {
         assert!(open.contains(&k), "{k} not open to a summons");
     }
@@ -192,6 +197,18 @@ fn an_attempt_has_an_instigator_with_a_reason_and_a_trail() {
     assert_eq!(gift::gift(&w, plot.actor).map(|g| g.role), Some(gift::R_COURT));
     assert_eq!(plot.b, court::G_SEAT);
     // following the trail from where it happened leads to them
+    if w.player.loc != attempt.place {
+        go(&mut w, attempt.place);
+    }
+    // from anywhere else, the trail says so in the world's words
+    if let Some((other, _)) = w.neighbours(attempt.place).into_iter().next() {
+        let mut far = w.clone();
+        go(&mut far, other);
+        let t = court::trace(&mut far).unwrap();
+        assert_eq!(t.stopped, Some("elsewhere"));
+        assert_eq!(t.go_to, Some(attempt.place));
+        assert!(t.lines.iter().all(|l| !l.is_ascii()), "{:?}", t.lines);
+    }
     if w.player.loc != attempt.place {
         go(&mut w, attempt.place);
     }

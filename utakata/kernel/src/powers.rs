@@ -32,6 +32,13 @@ pub const D_HEALING: u8 = 4;
 pub const D_TIME: u8 = 5;
 pub const D_DEATH: u8 = 6;
 
+/// What an old power wants for itself, which is also what it asks in return:
+/// (key, the want in words, price kind for `Dispensation::price`).
+/// keeper: its seat has no one to keep it (service, in years);
+/// witness: it would know what a long life holds (a memory);
+/// thin: it has grown thin since the old days (a share of the vessel).
+pub const WANTS: [(&str, &str, u8); 4] = [("none", "何も求めていない", 255), ("keeper", "座を守る者がいない", 1), ("witness", "長い生が何を抱えるのか知りたがっている", 2), ("thin", "昔より痩せている", 0)];
+
 pub const TEMPERS: [(&str, &str); 4] = [("generous", "気前がいい"), ("exacting", "筋を通す"), ("jealous", "妬み深い"), ("drowsy", "まどろみがち")];
 
 /// What one can ask of a power (key, word, domain).
@@ -41,7 +48,7 @@ pub fn ask_by_key(k: &str) -> Option<usize> {
     ASKS.iter().position(|a| a.0 == k)
 }
 
-fn title(domain: u8, terrain: Terrain) -> &'static str {
+fn title(domain: u8, terrain: Terrain, elf: bool) -> &'static str {
     match (domain, terrain) {
         (D_RAIN, Terrain::Coast) => "沖の主",
         (D_RAIN, _) => "淵の主",
@@ -50,6 +57,7 @@ fn title(domain: u8, terrain: Terrain) -> &'static str {
         (D_STONE, _) => "岩の守",
         (D_HEALING, _) => "泉の女神",
         (D_TIME, _) => "古木の方",
+        (_, Terrain::Forest) if elf => "梢の精",
         _ => "黒い池の方",
     }
 }
@@ -58,12 +66,21 @@ fn title(domain: u8, terrain: Terrain) -> &'static str {
 pub fn seed(w: &mut World) {
     let n = w.settlements.len();
     let death_seat = (0..n).filter(|&i| w.settlements[i].terrain == Terrain::Mountain && w.settlements[i].kind != SettleKind::Town).min_by_key(|&i| (Rng::keyed(w.seed, i as u64, 0, P::POWER).below(1000), i));
+    // the old one of the woods sits under the deepest of the elf hamlets, where the land is richest
+    let elfs: Vec<bool> = w.settlements.iter().map(|x| x.culture == crate::folk::ELF_CULTURE).collect();
+    let elf = |i: usize| elfs[i];
+    let time_seat = (0..n).filter(|&i| elf(i)).max_by_key(|&i| (w.settlements[i].mana_base, std::cmp::Reverse(i)));
+    let first = w.powers.len();
     for i in 0..n {
         let s = SettleId::from_ix(i);
         let mut rng = Rng::keyed(w.seed, i as u64, 0, P::POWER);
         let st = w.s(s);
-        let domain = if st.culture == crate::folk::ELF_CULTURE {
+        let is_elf = st.culture == crate::folk::ELF_CULTURE;
+        let domain = if Some(i) == time_seat {
             D_TIME
+        } else if is_elf {
+            // the lesser spirits of the elf woods keep what the woods give: healing and the groves' yield
+            [D_HEALING, D_HARVEST][rng.below(2) as usize]
         } else if Some(i) == death_seat {
             D_DEATH
         } else {
@@ -77,10 +94,41 @@ pub fn seed(w: &mut World) {
         };
         let temper = rng.weighted(&[35, 30, 15, 20]).unwrap_or(0) as u8;
         let store = (st.mana_base as i64 * 15 / 1000).min(i32::MAX as i64) as i32;
-        let name = format!("{}の{}", st.name, title(domain, st.terrain));
+        let name = format!("{}の{}", st.name, title(domain, if is_elf { Terrain::Forest } else { st.terrain }, is_elf));
         let idx = w.powers.len() as u16;
-        w.powers.push(Power { name, domain, temper, store, seat: s, held_until: 0, answered: 0, favour: 0 });
+        let elder = matches!(domain, D_TIME | D_DEATH);
+        // an old power's own reason for dealing with anyone, keyed to it
+        let wants = if elder { 1 + Rng::keyed(w.seed, i as u64, 0, P::POWER_AGE).below(3) as u8 } else { 0 };
+        w.powers.push(Power { name, domain, temper, store, seat: s, held_until: 0, answered: 0, favour: 0, elder, liege: NONE_POWER, wants });
         w.sm(s).power = idx;
+    }
+    // the small power of the village nearest an old one's seat lives in its
+    // shadow and answers to it (a few days' walk at most, never a town's shrine)
+    for k in first..w.powers.len() {
+        if !w.powers[k].elder {
+            continue;
+        }
+        let seat = w.powers[k].seat;
+        let near = w.neighbours(seat).into_iter().filter(|&(nb, d)| {
+            let v = w.s(nb).power as usize;
+            d <= 4 && w.s(nb).kind != SettleKind::Town && v >= first && v < w.powers.len() && !w.powers[v].elder && w.powers[v].liege == NONE_POWER
+        }).min_by_key(|&(nb, d)| (d, nb));
+        if let Some((nb, _)) = near {
+            let v = w.s(nb).power as usize;
+            w.powers[v].liege = k as u16;
+        }
+    }
+    // the lesser spirits of the other elf hamlets answer to the old one of the woods
+    if let Some(t) = time_seat {
+        let lord = w.s(SettleId::from_ix(t)).power;
+        for i in 0..n {
+            if elf(i) && i != t {
+                let k = w.settlements[i].power;
+                if (k as usize) >= first && (k as usize) < w.powers.len() {
+                    w.powers[k as usize].liege = lord;
+                }
+            }
+        }
     }
 }
 
@@ -246,9 +294,10 @@ pub fn vigil(w: &mut World, who: PersonId, s: SettleId, ask: usize, target: Pers
             break;
         }
     }
-    let day = w.day;
-    let _ = day;
-    let mut ev = w.ev(EventKind::Prayer, s).actor(who).patient(target).a(k.map_or(-1, |k| k as i32)).b(answered as i32 | (ask as i32) << 1 | (kept.min(255)) << 4).sig(if answered { 2 } else { 0 }).reason(Reason::Custom);
+    // an old power may answer the traveller otherwise: with an offer. Decided
+    // before the vigil is written down, so the vigil and the voice are one happening.
+    let grantor = if who == PLAYER && !answered { k.and_then(|k| dealer(w, k, kept)) } else { None };
+    let mut ev = w.ev(EventKind::Prayer, s).actor(who).patient(target).a(k.map_or(-1, |k| k as i32)).b(answered as i32 | (ask as i32) << 1 | (kept.min(255)) << 4 | (grantor.is_some() as i32) << 12).sig(if answered || grantor.is_some() { 2 } else { 0 }).reason(Reason::Custom);
     if cause.is_some() {
         ev = ev.cause(cause);
     }
@@ -259,33 +308,57 @@ pub fn vigil(w: &mut World, who: PersonId, s: SettleId, ask: usize, target: Pers
     if let (Some(k), Some(c), Some(e)) = (k, comp, eff) {
         magic::apply_by(w, Caster::Power(k), id, &c, &e);
     }
-    // an old power may answer the traveller otherwise: with an offer
-    let mut offer = None;
-    if who == PLAYER {
-        if let Some(k) = k {
-            let pw = &w.powers[k as usize];
-            if matches!(pw.domain, D_TIME | D_DEATH) && pw.favour >= 0 && pw.held_until < day && !w.player.dispensations.iter().any(|d| d.grantor == k as u32 && d.state <= 1) {
-                offer = Some(offer_dispensation(w, k, id));
-            }
-        }
-    }
+    let offer = grantor.map(|g| offer_dispensation(w, g, s, id));
     Prayed { event: id, answered, offer }
 }
 
+/// Whether the power behind a shrine where the traveller kept `kept` days of
+/// vigil will deal, and who: the power itself if it is old, or the old power it
+/// answers to, speaking through it. A small power has nothing of time or death
+/// to lend, and none of them deals without a reason of its own.
+fn dealer(w: &World, k: u16, kept: i32) -> Option<u16> {
+    let day = w.day;
+    let pw = &w.powers[k as usize];
+    let (g, need) = if pw.elder {
+        (k, 3)
+    } else if pw.liege != NONE_POWER && (pw.liege as usize) < w.powers.len() && w.powers[pw.liege as usize].elder {
+        // the lord hears only a long vigil kept at a vassal's shrine
+        (pw.liege, 7)
+    } else {
+        return None;
+    };
+    let gp = &w.powers[g as usize];
+    let ok = kept >= need
+        && gp.wants != 0
+        && gp.favour >= 0
+        && pw.held_until < day
+        && gp.held_until < day
+        && gp.store > 0
+        && strength(w, g) * 2 >= gp.store
+        && !w.player.dispensations.iter().any(|d| d.grantor == g as u32 && d.state <= 1);
+    if ok {
+        Some(g)
+    } else {
+        None
+    }
+}
+
 /// An old power names its terms.
-fn offer_dispensation(w: &mut World, k: u16, cause: EventId) -> usize {
+fn offer_dispensation(w: &mut World, k: u16, at: SettleId, cause: EventId) -> usize {
     let pw = w.powers[k as usize].clone();
     let domain = if pw.domain == D_TIME { 1 } else { 2 };
-    let (price, amount, terms) = match pw.temper {
-        0 => (0u8, 20_000 * UNIT / 100, "vessel"),
-        1 => (1, 7, "years"),
-        2 => (2, 1, "memory"),
+    // the price is what it wants; how much, its temper
+    let (price, amount, terms) = match (WANTS[pw.wants as usize % WANTS.len()].2, pw.temper) {
+        (1, 1) => (1u8, 12, "years"),
+        (1, _) => (1, 7, "years"),
+        (2, _) => (2, 1, "memory"),
+        (_, 0) => (0, 20_000 * UNIT / 100, "vessel"),
         _ => (0, 50_000 * UNIT / 100, "vessel"),
     };
     let d = Dispensation { grantor: k as u32, domain, quantity: 255, op: 255, scope: magic::S_HOUSE, until: w.day + DAYS_PER_YEAR, uses: 1, price, amount, terms: terms.to_string(), state: 0 };
     w.player.dispensations.push(d);
     let i = w.player.dispensations.len() - 1;
-    let ev = w.ev(EventKind::Offer, pw.seat).actor(PLAYER).a(k as i32).b(i as i32).sig(2).reason(Reason::Magic).cause(cause);
+    let ev = w.ev(EventKind::Offer, at).actor(PLAYER).a(k as i32).b(i as i32).sig(2).reason(Reason::Magic).cause(cause);
     w.commit(ev);
     i
 }
@@ -310,9 +383,9 @@ pub fn terms_text(w: &World, i: usize) -> String {
     let name = w.powers.get(d.grantor as usize).map_or("それ".to_string(), |p| p.name.clone());
     let what = if d.domain == 1 { "一度だけ、時の糸をほどくことを許そう" } else { "一度だけ、死の淵から一人を呼び戻すことを許そう" };
     let price = match d.price {
-        0 => format!("代わりに、おまえの器を{}ぶん貰う", crate::mana::units_text(d.amount)),
-        1 => format!("代わりに、おまえは{}年、わたしの森に仕える", d.amount),
-        _ => "代わりに、おまえの覚えていることを一つ貰う。どれかは、わたしが選ぶ".to_string(),
+        0 => format!("代わりに、おまえの器を{}ぶん貰う。わたしも、昔ほど満ちてはいない", crate::mana::units_text(d.amount)),
+        1 => format!("代わりに、おまえは{}年、{}のわたしの祠に仕える。あそこには、もう守る者がいない", crate::narrate::kanji(d.amount), w.powers.get(d.grantor as usize).map_or("この地".to_string(), |p| crate::narrate::sname(w, p.seat))),
+        _ => "代わりに、おまえの覚えていることを一つ貰う。どれかは、わたしが選ぶ。長く生きる者が何を抱えているのか、見てみたい".to_string(),
     };
     format!("{name}の声がした。「{what}。{price}。一年のうちに使わなければ、この話はなかったことになる」")
 }
@@ -328,7 +401,9 @@ pub fn prayer_text(w: &World, ev: &Event, at: &str) -> String {
     if kept > 1 {
         let kk = crate::narrate::kanji(kept);
         let on = if answered { format!("{kk}日目の晩、") } else { String::new() };
+        let spoke = (ev.b >> 12) & 1 == 1;
         let after = match ((ev.b >> 1) & 7) as usize {
+            _ if !answered && spoke => format!("願ったものは来なかった。{kk}日目の晩、祠の奥の暗がりが、こちらを見ている気がした。"),
             _ if !answered => "最後まで、何も起きなかった。".to_string(),
             0 => format!("{on}雨が来た。"),
             1 => format!("{on}畑の色が、目に見えて戻りはじめた。"),
@@ -356,5 +431,17 @@ pub fn prayer_text(w: &World, ev: &Event, at: &str) -> String {
         format!("{at}{who}が{place}に{ask}を願った。{after}")
     } else {
         format!("{at}{who}が{place}に{ask}を願った。何も起きなかった。")
+    }
+}
+
+/// An old power's offer, in the words of what was seen: through its own shrine,
+/// or through a lesser one's that answers to it.
+pub fn offer_text(w: &World, ev: &Event, at: &str) -> String {
+    let Some(g) = w.powers.get(ev.a.max(0) as usize) else { return format!("{at}祠の奥から、旅の者に取引を持ちかける声がした。") };
+    let here = if ev.place.is_some() { w.s(ev.place).power } else { NONE_POWER };
+    if here != NONE_POWER && here as usize != ev.a as usize && (here as usize) < w.powers.len() {
+        format!("{at}{}の祠の奥から、それより古い{}の声がして、旅の者に取引を持ちかけた。", w.powers[here as usize].name, g.name)
+    } else {
+        format!("{at}{}が、旅の者に取引を持ちかけた。", g.name)
     }
 }

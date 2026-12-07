@@ -129,6 +129,11 @@ fn main() {
             if traced < 3 {
                 println!("\n## 糸をたどる");
                 if w.player.loc != at {
+                    if let Ok(t) = court::trace(&mut w) {
+                        for l in &t.lines {
+                            println!("   （{}から） {l} [{:?}]", n::sname(&w, w.player.loc), t.stopped);
+                        }
+                    }
                     go(&mut w, at);
                 }
                 for _ in 0..3 {

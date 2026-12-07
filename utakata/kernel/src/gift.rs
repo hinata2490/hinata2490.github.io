@@ -1217,7 +1217,7 @@ pub fn event_text(w: &World, ev: &Event, at: &str) -> String {
                 1 => format!("{at}宮廷に、桁の違う魔法使いの話が届いた（{realm}）。"),
                 2 if ev.third.is_some() => format!("{at}{realm}の使いとして{}が来て、{you}に宮廷へ上がるよう告げた。", tr(ev.third)),
                 2 => format!("{at}{realm}の使いが来て、{you}に宮廷へ上がるよう告げた。"),
-                3 if ev.third.is_some() => format!("{at}{realm}の宮廷の口ききで、{}との縁組みの話が{you}に持ちこまれた。術の才が濃く出た家の者だった。", tr(ev.third)),
+                3 if ev.third.is_some() => format!("{at}{realm}の宮廷の口ききで、{}との縁組みの話が{you}に持ちこまれた。{}", tr(ev.third), crate::court::match_reason(w, ev)),
                 3 => format!("{at}{realm}から、{you}に縁組みの話が持ちこまれた。"),
                 // an attempt: the one who came (who sent them is not in the sentence)
                 4 if ev.actor.is_some() && ev.actor != PLAYER => {
@@ -1241,10 +1241,7 @@ pub fn event_text(w: &World, ev: &Event, at: &str) -> String {
             let name = w.powers.get(ev.a.max(0) as usize).map_or("祠".to_string(), |p| p.name.clone());
             format!("{at}{pl}で{name}の祭りがあった。")
         }
-        EventKind::Offer => {
-            let name = w.powers.get(ev.a.max(0) as usize).map_or("何か".to_string(), |p| p.name.clone());
-            format!("{at}{name}が、旅の者に取引を持ちかけた。")
-        }
+        EventKind::Offer => crate::powers::offer_text(w, ev, at),
         EventKind::Dwelt => crate::dwell::dwelt_text(w, ev, at),
         _ => String::new(),
     }

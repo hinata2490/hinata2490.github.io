@@ -390,6 +390,7 @@ fn event_row(w: &World, ev: &Event) -> Value {
         "place_name": if ev.place.is_some() { Value::String(n::sname(w, ev.place)) } else { Value::Null },
         "text": n::render_event_with(w, ev, true),
         "actors": ev.people().map(|p| p.0).collect::<Vec<u32>>(),
+        "omniscient_aside": n::deed_aside(w, ev),
     })
 }
 
@@ -406,7 +407,7 @@ fn player_json(w: &World) -> Value {
         "born_in": if w.player.born_in.is_some() { json!({ "id": w.player.born_in.0, "name": n::sname(w, w.player.born_in) }) } else { Value::Null },
         "kin": kin,
         "dwelling": crate::dwell::ROLES.get(w.player.dwelling as usize).map_or("none", |r| r.0),
-        "courts": w.player.pursuits.iter().map(|p| json!({ "realm": p.realm.0, "realm_name": w.realms[p.realm.ix()].name, "stage": crate::gift::PURSUIT[(p.stage as usize).min(crate::gift::PURSUIT.len() - 1)], "status": crate::court::STATUS[(p.status as usize).min(crate::court::STATUS.len() - 1)], "awaiting": crate::court::AWAIT[(p.awaiting as usize).min(4)] })).collect::<Vec<_>>(),
+        "courts": w.player.pursuits.iter().enumerate().map(|(i, p)| json!({ "realm": p.realm.0, "realm_name": w.realms[p.realm.ix()].name, "stage": crate::gift::PURSUIT[(p.stage as usize).min(crate::gift::PURSUIT.len() - 1)], "status": crate::court::STATUS[(p.status as usize).min(crate::court::STATUS.len() - 1)], "awaiting": crate::court::AWAIT[(p.awaiting as usize).min(4)], "attempt": attempt_json(w, i) })).collect::<Vec<_>>(),
     })
 }
 
@@ -877,6 +878,12 @@ fn scene_json(w: &World, s: SettleId) -> Value {
         m.insert("sky_state".into(), serde_json::to_value(crate::presence::sky(w, s)).unwrap_or(Value::Null));
         m.insert("fields".into(), serde_json::to_value(crate::presence::fields(w, s)).unwrap_or(Value::Null));
         m.insert("marks".into(), serde_json::to_value(crate::presence::marks(w, s)).unwrap_or(Value::Null));
+        let attempts: Vec<Value> = (0..w.player.pursuits.len()).filter(|&i| w.player.pursuits[i].attempt.is_some()).map(|i| {
+            let mut a = attempt_json(w, i);
+            a["realm"] = json!(w.player.pursuits[i].realm.0);
+            a
+        }).collect();
+        m.insert("attempts".into(), json!(attempts));
     }
     v
 }
@@ -1274,7 +1281,7 @@ fn cmd_cast(w: &mut World, req: &Value) -> Result<Value, String> {
         "event": r.event.0,
         "chronicle": n::render_event(w, ev),
         "chronicle_public": split_aside(&n::render_event(w, ev)).0,
-        "chronicle_omniscient": split_aside(&n::render_event(w, ev)).1,
+        "chronicle_omniscient": n::deed_aside(w, ev).or_else(|| split_aside(&n::render_event(w, ev)).1),
         "witnesses": prefs(w, &ev.witnesses),
         "drawn": r.drawn,
         "land_drawn": r.land_drawn,
@@ -1446,7 +1453,7 @@ fn cmd_mages(w: &World, req: &Value) -> Result<Value, String> {
     if omni {
         out["omniscient"] = json!({
             "land": { "mana": w.s(s).mana, "base": w.s(s).mana_base, "fill": crate::mana::fill(w, s), "spring": w.s(s).spring, "class": w.s(s).land },
-            "power": crate::powers::power_at(w, s).map(|k| { let p = &w.powers[k as usize]; json!({ "name": p.name, "domain": crate::powers::DOMAINS[p.domain as usize].0, "temper": crate::powers::TEMPERS[p.temper as usize].0, "store": p.store, "strength": crate::powers::strength(w, k), "held_until": p.held_until, "favour": p.favour }) }),
+            "power": crate::powers::power_at(w, s).map(|k| { let p = &w.powers[k as usize]; json!({ "name": p.name, "domain": crate::powers::DOMAINS[p.domain as usize].0, "temper": crate::powers::TEMPERS[p.temper as usize].0, "store": p.store, "strength": crate::powers::strength(w, k), "held_until": p.held_until, "favour": p.favour, "elder": p.elder, "liege": if p.liege == crate::model::NONE_POWER { Value::Null } else { json!(p.liege) }, "liege_name": w.powers.get(p.liege as usize).map(|l| l.name.clone()), "wants": crate::powers::WANTS[p.wants as usize % 4].0, "wants_words": crate::powers::WANTS[p.wants as usize % 4].1 }) }),
             "workings": w.workings.iter().enumerate().map(|(i, k)| json!({ "id": i, "name": k.name, "knowers": crate::gift::knowers(w, i as u16).len(), "lost": k.lost })).collect::<Vec<_>>(),
         });
     }
@@ -1480,6 +1487,28 @@ fn cmd_accept(w: &mut World, req: &Value) -> Result<Value, String> {
     Ok(json!({ "index": i, "held": w.player.dispensations.iter().filter(|d| d.state == 1).count() }))
 }
 
+/// The last attempt on the traveller's life by this court's side, as the
+/// traveller knows it: who came, when, the event, and whether there is a trail
+/// left to follow (and how far it has been followed).
+fn attempt_json(w: &World, i: usize) -> Value {
+    let pu = &w.player.pursuits[i];
+    let Some(ev) = w.log.get(pu.attempt) else { return Value::Null };
+    let came = if ev.actor.is_some() && ev.actor != crate::mage::PLAYER { ev.actor } else { ev.third };
+    let trail = ev.causes.first().and_then(|&c| w.log.get(c)).and_then(|h| h.causes.first().and_then(|&c| w.log.get(c))).is_some();
+    json!({
+        "event": ev.id.0,
+        "day": ev.day,
+        "date": n::date_text(ev.day),
+        "place": sid(ev.place),
+        "place_name": n::sname(w, ev.place),
+        "who": if came.is_some() { json!(came.0) } else { Value::Null },
+        "who_text": if came.is_some() { json!(n::person_ref(w, came, n::RefStyle::Trade, ev.day)) } else { Value::Null },
+        "trail": trail && pu.traced < 2,
+        "traced": pu.traced,
+        "text": n::render_event_with(w, ev, true),
+    })
+}
+
 fn court_view(w: &World) -> Vec<Value> {
     (0..w.player.pursuits.len()).map(|i| {
         let pu = &w.player.pursuits[i];
@@ -1490,6 +1519,8 @@ fn court_view(w: &World) -> Vec<Value> {
             "awaiting": crate::court::AWAIT[(pu.awaiting as usize).min(crate::court::AWAIT.len() - 1)],
             "lines": crate::court::view_lines(w, i),
             "answers": crate::court::answers_open(w, i),
+            "answer_texts": crate::court::answers_open(w, i).iter().map(|k| json!({ "key": k, "text": crate::court::answer_text(w, i, k) })).collect::<Vec<_>>(),
+            "attempt": attempt_json(w, i),
         })
     }).collect()
 }
@@ -1513,7 +1544,7 @@ fn cmd_court(w: &mut World, req: &Value) -> Result<Value, String> {
 /// Follows the trail of an attempt on your life one step from where you stand.
 fn cmd_trace(w: &mut World) -> Result<Value, String> {
     let t = crate::court::trace(w)?;
-    Ok(json!({ "date": n::date_text(w.day), "lines": t.lines, "named": t.named.is_some().then(|| n::full_name(w, t.named)), "step": t.step, "done": t.done }))
+    Ok(json!({ "date": n::date_text(w.day), "lines": t.lines, "named": t.named.is_some().then(|| n::full_name(w, t.named)), "step": t.step, "done": t.done, "stopped": t.stopped, "go_to": t.go_to.map(|s| s.0), "go_to_name": t.go_to.map(|s| n::sname(w, s)) }))
 }
 
 fn cmd_dwell(w: &mut World, req: &Value) -> Result<Value, String> {

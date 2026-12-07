@@ -85,6 +85,17 @@ pub struct Sky {
     pub cloud: &'static str,
     /// Snow on the ground.
     pub snow_lying: bool,
+    /// What fell earlier today and has stopped ("hail"), if anything.
+    pub earlier_today: Option<&'static str>,
+    /// The slot a hailstorm fell in today (morning, midday, evening), if one did.
+    pub hail_slot: Option<&'static str>,
+}
+
+/// The part of the day a hailstorm on `day` over `s` fell in: 0 morning,
+/// 1 midday, 2 evening. Hail comes out of the heat that builds through the
+/// day, so midday and evening are likelier than morning.
+pub fn hail_slot(w: &World, s: SettleId, day: Day) -> u8 {
+    [0, 1, 1, 1, 2, 2][Rng::keyed(w.seed, s.0 as u64, day as i64, crate::purposes::HAIL_SLOT).below(6) as usize]
 }
 
 /// The sky over `s` now, read from the same sentence the scene shows.
@@ -93,7 +104,9 @@ pub fn sky(w: &World, s: SettleId) -> Sky {
     let has = |k: &str| line.contains(k);
     let month = Date::from_day(w.day).month;
     let hail_today = w.log.at(s).iter().rev().take(40).any(|&e| w.log.events[e.ix()].kind == EventKind::Hail && w.log.events[e.ix()].day == w.day);
-    let falling = if hail_today {
+    let hs = hail_slot(w, s, w.day);
+    let now = w.player.slot.min(3);
+    let falling = if hail_today && now == hs {
         "hail"
     } else if has("雨が降") || has("雨が降りやまない") || has("しとしと") {
         "rain"
@@ -117,7 +130,9 @@ pub fn sky(w: &World, s: SettleId) -> Sky {
         "broken"
     };
     let snow_lying = has("雪が積も") || has("雪は軒") || has("雪が深") || has("雪かき") || (month >= 11 || month == 1) && has("雪");
-    Sky { falling, wind, cloud, snow_lying }
+    let earlier_today = if hail_today && now > hs { Some("hail") } else { None };
+    let hail_slot = if hail_today { Some(crate::mage::slot_key(hs)) } else { None };
+    Sky { falling, wind, cloud, snow_lying, earlier_today, hail_slot }
 }
 
 /// The fields of `s`: sown, growing, ripe, cut, fallow; and what struck them this year.
@@ -125,6 +140,8 @@ pub fn sky(w: &World, s: SettleId) -> Sky {
 pub struct Fields {
     pub state: &'static str,
     pub struck_by: Option<&'static str>,
+    /// The crop has come back from what struck it (mended, or the bad weather lifted).
+    pub recovered: bool,
     pub plots: u16,
 }
 
@@ -152,7 +169,9 @@ pub fn fields(w: &World, s: SettleId) -> Fields {
         EventKind::LongRain => Some("long_rain"),
         _ => None,
     });
-    Fields { state, struck_by, plots: w.s(s).plots_total }
+    let damaged = matches!(w.s(s).weather, Weather::Drought | Weather::Blight | Weather::Hail | Weather::Frost | Weather::Flood | Weather::LongRain);
+    let recovered = struck_by.is_some() && !damaged;
+    Fields { state, struck_by, recovered, plots: w.s(s).plots_total }
 }
 
 /// A mark the past has left on the place.

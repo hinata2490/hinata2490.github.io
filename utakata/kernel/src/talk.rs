@@ -932,7 +932,7 @@ fn trouble_detail(w: &World, p: PersonId) -> Option<String> {
         K::LongRain => format!("{since}、雨がやまない。麦が根から腐りはじめてる。刈り入れまであと{}日ほどだけど、刈るものが残るかどうか", n::kanji(left.max(1))),
         K::Blight => "麦に病が出た。穂が黒くなって、隣の畑へ、隣の畑へと移っていくんだ".to_string(),
         K::Frost => "遅霜にやられた。出たばかりの芽が、ひと晩で茶色くなった".to_string(),
-        K::Hail if v => "朝のうちに、拳ほどの雹が来た。屋根の板まで割れたよ。畑のほうは、見に行くのも嫌になる".to_string(),
+        K::Hail if v => format!("{}、拳ほどの雹が来た。屋根の板まで割れたよ。畑のほうは、見に行くのも嫌になる", ["朝のうちに", "昼ひなかに", "夕方に"][crate::presence::hail_slot(w, here, t.since).min(2) as usize]),
         K::Hail => "雹が降って、畑が打たれた。穂がみんな折れちまった".to_string(),
         K::Flood => "川があふれて、低い畑が流された。泥をかき出しても、もう今年は間に合わない".to_string(),
         K::Famine => format!("蔵が空になって{since}だ。種麦にまで手をつける家が出てる。子どもらが、落ち穂を探して畑を歩いてるよ"),

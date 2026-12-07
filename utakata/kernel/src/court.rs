@@ -912,29 +912,70 @@ fn watch_report(w: &mut World, i: usize) {
     consider_plot(w, i);
 }
 
-/// A ruler who cannot have the traveller by asking tries to bind them: a
-/// house of the realm with the gift in its line, whose head wants the honour.
+/// Why a court offers this match (`Court` a = 3, `b >> 8`).
+pub const MATCH_GIFTED_LINE: i32 = 2;
+pub const MATCH_STANDING: i32 = 1;
+
+/// A ruler who cannot have the traveller by asking tries to bind them, with
+/// someone the court would plausibly offer: first a house where the gift runs
+/// in the line (a parent or grandparent had it too), which the crown wants
+/// bound to it in any case; failing that, one of the few houses of the realm
+/// with real standing (the wealthiest, in a town). The head must want the
+/// honour. No such person, no offer.
 fn offer_match(w: &mut World, i: usize) {
     let day = w.day;
     let realm = w.player.pursuits[i].realm;
     if w.log.events.iter().rev().take(20000).any(|e| e.kind == EventKind::Court && e.a == 3 && e.b & 255 == realm.0 as i32 && day - e.day < 3 * DAYS_PER_YEAR) {
         return;
     }
-    let cand = w.settlements.iter().filter(|s| s.realm == realm).flat_map(|s| s.residents.iter().copied()).filter(|&p| {
+    let gifted = |p: PersonId| p.is_some() && p.ix() < w.persons.len() && w.p(p).gift.is_some();
+    let line_has_it = |p: PersonId| {
+        let x = w.p(p);
+        [x.father, x.mother].iter().any(|&q| gifted(q) || (q.is_some() && q.ix() < w.persons.len() && (gifted(w.p(q).father) || gifted(w.p(q).mother))))
+    };
+    // the standing houses: the wealthiest tenth of the realm's town households
+    let mut town_wealth: Vec<i32> = w.households.iter().filter(|h| h.dissolved.is_none() && w.s(h.settle).realm == realm && w.s(h.settle).kind == SettleKind::Town).map(|h| h.wealth).collect();
+    town_wealth.sort();
+    let bar = town_wealth.get(town_wealth.len().saturating_sub(1).saturating_sub(town_wealth.len() / 10)).copied().unwrap_or(i32::MAX);
+    let free = |p: PersonId| {
         let x = w.p(p);
         let head = w.h(x.household).head;
-        x.spouse.is_none() && x.betrothed.is_none() && (18..=30).contains(&x.age_on(day)) && x.folk == crate::folk::HUMAN && gift::gift(w, p).map_or(false, |g| g.talent >= 55) && (head == p || traits(w, head).traditional < 40)
-    }).max_by_key(|&p| (gift::gift(w, p).unwrap().talent, std::cmp::Reverse(p)));
-    let Some(c) = cand else { return };
+        x.spouse.is_none() && x.betrothed.is_none() && (18..=30).contains(&x.age_on(day)) && x.folk == crate::folk::HUMAN && w.present(p) && (head == p || traits(w, head).traditional < 40)
+    };
+    let people: Vec<PersonId> = w.settlements.iter().filter(|s| s.realm == realm).flat_map(|s| s.residents.iter().copied()).filter(|&p| free(p)).collect();
+    let by_line = people.iter().copied().filter(|&p| gift::gift(w, p).map_or(false, |g| g.talent >= 55) && line_has_it(p)).max_by_key(|&p| (gift::gift(w, p).unwrap().talent, std::cmp::Reverse(p)));
+    let (c, why) = match by_line {
+        Some(c) => (c, MATCH_GIFTED_LINE),
+        None => {
+            let by_standing = people.iter().copied().filter(|&p| {
+                let h = w.h(w.p(p).household);
+                w.s(h.settle).kind == SettleKind::Town && h.wealth >= bar && h.wealth > 0
+            }).max_by_key(|&p| (w.h(w.p(p).household).wealth, std::cmp::Reverse(p)));
+            match by_standing {
+                Some(c) => (c, MATCH_STANDING),
+                None => return,
+            }
+        }
+    };
     let here = w.player.loc;
     let lord = w.player.pursuits[i].lord;
-    let mut ev = w.ev(EventKind::Court, here).actor(lord).patient(PLAYER).third(c).a(3).b(realm.0 as i32).sig(2).reason(Reason::Magic).cause(w.player.pursuits[i].last);
+    let mut ev = w.ev(EventKind::Court, here).actor(lord).patient(PLAYER).third(c).a(3).b(realm.0 as i32 | why << 8).sig(2).reason(Reason::Magic).cause(w.player.pursuits[i].last);
     ev.witnesses = Vec::new();
     let id = w.commit(ev);
     let pu = &mut w.player.pursuits[i];
     pu.last = id;
     pu.awaiting = A_MATCH;
     pu.next = day + 45;
+}
+
+/// Why the house was offered, in words (`Court` a = 3).
+pub fn match_reason(w: &World, ev: &Event) -> &'static str {
+    let _ = w;
+    match ev.b >> 8 {
+        MATCH_GIFTED_LINE => "親の代から術の才が出る家の者だった。宮廷は、その血を王家の側に繋ぎとめておきたいのだった。",
+        MATCH_STANDING => "国でも指折りの、町の大きな家の者だった。",
+        _ => "",
+    }
 }
 
 /// A guild whose realm the traveller heals in for nothing sends to them: join, and pay the dues.
@@ -1019,6 +1060,32 @@ pub fn answers_open(w: &World, i: usize) -> Vec<&'static str> {
         v.insert(0, "go");
     }
     v
+}
+
+/// An answer as the traveller would say it here and now (what it means
+/// depends on what is being asked).
+pub fn answer_text(w: &World, i: usize, key: &str) -> String {
+    let pu = w.player.pursuits[i];
+    let rname = &w.realms[pu.realm.ix()].name;
+    let t = match (pu.awaiting, key) {
+        (A_SUMMONS, "go") if w.player.loc == capital(w, pu.realm) => "宮廷に上がる".to_string(),
+        (A_SUMMONS, "go") => format!("{}の宮廷へ向かうと答える", n::sname(w, capital(w, pu.realm))),
+        (A_SUMMONS, "refuse") => "召し出しを丁重に断る".to_string(),
+        (A_AUDIENCE, "serve") => format!("{rname}に仕える"),
+        (A_AUDIENCE, "refuse") => "仕官を丁重に断る".to_string(),
+        (A_MATCH, "accept") => "縁組みを受ける".to_string(),
+        (A_MATCH, "refuse") => "縁組みを断る".to_string(),
+        (A_MATCH, "stall") => "縁組みの返事を先に延ばす".to_string(),
+        (A_GUILD, "serve") => "組合に入り、礼金を納める".to_string(),
+        (A_GUILD, "bargain") => "組合には入らず、施した分の礼金だけ回す".to_string(),
+        (A_GUILD, "refuse") => "組合には入らないと断る".to_string(),
+        (A_TASK, "accept") => "求めを引き受ける".to_string(),
+        (A_TASK, "refuse") => "できぬと断る".to_string(),
+        (_, "go") => format!("自分から{}の宮廷へ名乗り出る", n::sname(w, capital(w, pu.realm))),
+        (_, "leave") => format!("{rname}を出る"),
+        (_, k) => answer_by_key(k).and_then(|x| ANSWERS.get(x as usize)).map_or(k.to_string(), |a| a.1.to_string()),
+    };
+    t
 }
 
 /// The traveller answers a court (`realm`) with `key`. Returns what is said back.
@@ -1166,7 +1233,7 @@ fn respond(w: &mut World, i: usize, k: i32, silent: bool) -> Result<Vec<String>,
                 let pu = &mut w.player.pursuits[i];
                 pu.offence = (pu.offence + 8).min(100);
             } else {
-                out.push(if silent { "返事のないまま日が過ぎた。宮廷は、それを断りと受け取った。".to_string() } else { "使いは顔色を変えなかった。「……そうお伝えします」".to_string() });
+                out.push(if silent { "返事のないまま日が過ぎた。宮廷は、それを断りと受け取った。".to_string() } else { envoy_refused(w, i) });
             }
             let pu = &mut w.player.pursuits[i];
             pu.offence = (pu.offence + 8 + pride as i16 + silent_slight).min(100);
@@ -1301,7 +1368,20 @@ fn service(w: &mut World, i: usize) {
         let t = w.log.events[pu.task.ix()].clone();
         let kind = t.b >> 8 & 15;
         let done = match kind {
-            T_RAIN => w.player.deeds.iter().rev().map(|&d| &w.log.events[d.ix()]).take_while(|e| e.day >= t.day).any(|e| e.place == t.place && crate::mage::deed_info(e).comp.quantity == crate::magic::Q_WATER && !crate::mage::deed_info(e).harm),
+            // rain brought over that place, by the traveller standing in it: a
+            // working that took, adding water to the whole place's sky, and the
+            // drought answered by it (its cause) or gone since
+            T_RAIN => w.player.deeds.iter().rev().map(|&d| &w.log.events[d.ix()]).take_while(|e| e.day >= t.day).any(|e| {
+                let info = crate::mage::deed_info(e);
+                e.kind == EventKind::Deed
+                    && e.actor == PLAYER
+                    && e.place == t.place
+                    && info.comp.quantity == crate::magic::Q_WATER
+                    && info.comp.op == crate::magic::O_ADD
+                    && info.comp.scope >= crate::magic::S_PLACE
+                    && !info.harm
+                    && (e.causes.iter().any(|&c| w.log.get(c).map_or(false, |x| x.kind == EventKind::Drought)) || w.s(t.place).weather != Weather::Drought)
+            }),
             T_HEAL => !w.present(t.patient) || !matches!(w.p(t.patient).health, Health::Ill { .. } | Health::Failing { .. }) && w.player.deeds.iter().rev().map(|&d| &w.log.events[d.ix()]).take_while(|e| e.day >= t.day).any(|e| e.patient == t.patient),
             _ => w.player.loc == t.place,
         };
@@ -1373,30 +1453,42 @@ pub struct Traced {
     pub named: PersonId,
     pub step: u8,
     pub done: bool,
+    /// Why the trail could not be followed from here, if it could not: road,
+    /// nothing, cold, elsewhere, no_one. The lines then say it in the world's words.
+    pub stopped: Option<&'static str>,
+    /// Where the trail goes on from, when it is not here.
+    pub go_to: Option<SettleId>,
+}
+
+fn stopped(line: String, key: &'static str, step: u8, go_to: Option<SettleId>) -> Result<Traced, String> {
+    Ok(Traced { lines: vec![line], named: PersonId::NONE, step, done: false, stopped: Some(key), go_to })
 }
 
 /// The traveller follows the trail of the last attempt on them, from where they stand.
 pub fn trace(w: &mut World) -> Result<Traced, String> {
     if w.player.travelling.is_some() {
-        return Err("on the road".into());
+        return stopped("道の上では、あの夜のことを訊ねる相手もいない。".to_string(), "road", 0, None);
     }
     let here = w.player.loc;
     let day = w.day;
-    let i = w.player.pursuits.iter().enumerate().filter(|(_, p)| p.attempt.is_some()).max_by_key(|(_, p)| p.attempt).map(|(i, _)| i).ok_or("no one has come for you")?;
+    let Some(i) = w.player.pursuits.iter().enumerate().filter(|(_, p)| p.attempt.is_some()).max_by_key(|(_, p)| p.attempt).map(|(i, _)| i) else {
+        return stopped("たどるべき糸は、どこにもなかった。誰も、あなたの命を狙って来てはいない。".to_string(), "nothing", 0, None);
+    };
     let pu = w.player.pursuits[i];
     let attempt = w.log.events[pu.attempt.ix()].clone();
-    let hired = w.log.get(attempt.causes[0]).cloned().ok_or("no trail")?;
-    let plot = w.log.get(hired.causes[0]).cloned().ok_or("no trail")?;
+    let cold = || stopped("あの夜のことを思い返しても、糸の端は見つからなかった。".to_string(), "cold", pu.traced, None);
+    let Some(hired) = attempt.causes.first().and_then(|&c| w.log.get(c)).cloned() else { return cold() };
+    let Some(plot) = hired.causes.first().and_then(|&c| w.log.get(c)).cloned() else { return cold() };
     let agent = attempt.actor;
     let go = plot.third;
     let inst = plot.actor;
     let mut lines = Vec::new();
     let step = pu.traced;
-    let tr = |p: PersonId| n::person_ref(w, p, RefStyle::Trade, day);
+    let tr = |p: PersonId| who(w, p, day);
     let (named, next_step, done) = match step {
         0 => {
             if here != attempt.place {
-                return Err(format!("the trail begins in {}", n::sname(w, attempt.place)));
+                return stopped(format!("ここでは、あの夜のことを知る者はいない。糸の端は、{}にある。", n::sname(w, attempt.place)), "elsewhere", step, Some(attempt.place));
             }
             let means = hired.b;
             if w.present(agent) && w.p(agent).home == here {
@@ -1410,7 +1502,7 @@ pub fn trace(w: &mut World) -> Result<Traced, String> {
             } else {
                 // the neighbours tell what they saw
                 let nb = w.s(here).residents.iter().copied().filter(|&r| r != agent && w.p(r).age_on(day) >= 16 && w.p(r).health.is_up()).min_by_key(|&r| (Rng::keyed(w.seed, r.0 as u64, day as i64, P::AGENT + 2).below(1000), r));
-                let Some(nb) = nb else { return Err("no one here to ask".into()) };
+                let Some(nb) = nb else { return stopped(format!("{}には、話を聞ける者が残っていなかった。", n::sname(w, here)), "no_one", step, None) };
                 let what = match means {
                     0 => format!("{}の家は借りで首が回らなかったのに、あの頃急に銀を持っていた", w.p(agent).given),
                     1 => format!("{}は、前からあんたのことを悪く言っていた", w.p(agent).given),
@@ -1426,7 +1518,7 @@ pub fn trace(w: &mut World) -> Result<Traced, String> {
                 lines.push(format!("{}は、もうどこにもいなかった。糸はそこで切れた。", tr(go)));
                 (PersonId::NONE, 3, true)
             } else if here != w.p(go).home {
-                return Err(format!("{} lives in {}", n::full_name(w, go), n::sname(w, w.p(go).home)));
+                return stopped(format!("糸の先の{}は、{}に住んでいる。ここで訊ねても、それ以上のことは出てこない。", n::person_ref(w, go, RefStyle::Trade, day), n::sname(w, w.p(go).home)), "elsewhere", step, Some(w.p(go).home));
             } else {
                 let t = w.p(go).traits;
                 if t.bold < 20 || t.honest >= 0 {
@@ -1454,10 +1546,76 @@ pub fn trace(w: &mut World) -> Result<Traced, String> {
         let _ = place;
     }
     w.player.pursuits[i].traced = next_step;
-    Ok(Traced { lines, named, step: next_step, done })
+    Ok(Traced { lines, named, step: next_step, done, stopped: None, go_to: None })
 }
 
 // ----- words ------------------------------------------------------------------------------------------------------
+
+/// One of the lines that fit, keyed to the occasion (so the same moment reads
+/// the same on every reading, and different moments differently).
+fn choose(w: &World, key: u64, at: i64, fits: &[(bool, String)]) -> String {
+    let v: Vec<&String> = fits.iter().filter(|f| f.0).map(|f| &f.1).collect();
+    if v.is_empty() {
+        return fits.last().map_or(String::new(), |f| f.1.clone());
+    }
+    v[Rng::keyed(w.seed, key, at, P::COURT_TEXT).below(v.len() as u32) as usize].clone()
+}
+
+/// The envoy who brought this court's last summons, if one did.
+fn envoy_of(w: &World, i: usize) -> PersonId {
+    let pu = w.player.pursuits[i];
+    let mut e = w.log.get(pu.last);
+    for _ in 0..4 {
+        match e {
+            Some(ev) if ev.kind == EventKind::Court && ev.a == 2 => return ev.third,
+            Some(ev) => e = ev.causes.first().and_then(|&c| w.log.get(c)),
+            None => break,
+        }
+    }
+    PersonId::NONE
+}
+
+/// The envoy hears a refusal: by who the envoy is, and how the realm stands.
+fn envoy_refused(w: &World, i: usize) -> String {
+    let pu = w.player.pursuits[i];
+    let e = envoy_of(w, i);
+    let t = traits(w, e);
+    let title = lord_title(w, pu.realm);
+    let cap = n::sname(w, capital(w, pu.realm));
+    choose(w, pu.realm.0 as u64, w.day as i64, &[
+        (t.bold >= 30 && t.kind < 0, format!("使いは眉ひとつ動かさなかった。「……そうお伝えします。{title}は、断られることに慣れておられませぬが」")),
+        (t.kind >= 25, format!("使いは少し困った顔をした。「お気持ちは分かります。ですが、{title}には、そのままお伝えするほかありません」")),
+        (t.honest < -20, "使いは愛想よく笑った。「ええ、ええ。確かにそうお伝えしましょう」目は笑っていなかった。".to_string()),
+        (pu.motive == M_RAIN, "使いは、戸口の向こうの乾いた畑に目をやった。「この空の下で、その返事を持って帰れと」それ以上は言わなかった。".to_string()),
+        (pu.motive == M_WAR, "「国境の向こうが騒がしい折に……」使いはそこで言葉を切り、一礼した。「そうお伝えします」".to_string()),
+        (t.traditional >= 30, format!("使いは、決まりどおりの礼をした。「お返事、確かに承りました。{cap}へ持ち帰ります」")),
+        (true, "使いは顔色を変えなかった。「……そうお伝えします」".to_string()),
+    ])
+}
+
+/// The envoy delivers the summons: by who the envoy is, and what the court wants.
+fn envoy_summons(w: &World, i: usize, who: &str) -> String {
+    let pu = w.player.pursuits[i];
+    let e = envoy_of(w, i);
+    let t = traits(w, e);
+    let title = lord_title(w, pu.realm);
+    let need = motive_words(pu.motive, title);
+    let cap = n::sname(w, capital(w, pu.realm));
+    if pu.stalls > 0 {
+        return choose(w, pu.realm.0 as u64 + 1000, pu.last.0 as i64, &[
+            (t.kind >= 20, format!("{who}が、言いにくそうに切り出した。「先のお返事は{title}にお伝えしました。それでも、いま一度と。{need}」")),
+            (t.bold >= 30, format!("{who}が言った。「二度目です。{title}は、三度目をお送りになる方ではありませぬ。{need}。{cap}へお越し願いたい」")),
+            (true, format!("{who}が言った。「先のお返事は{title}に伝えてございます。それでも、いま一度と仰せです。{need}。宮廷へお越し願いたい」")),
+        ]);
+    }
+    choose(w, pu.realm.0 as u64 + 2000, pu.last.0 as i64, &[
+        (t.traditional >= 30, format!("{who}は、封を切った書状を読み上げた。「{need}。よって、{cap}の宮廷へ参上されたし」")),
+        (t.sociable >= 30, format!("{who}は、旅の埃を払いながら笑った。「探しましたよ。{need}。ご足労ですが、{cap}まで」")),
+        (t.bold >= 40 && t.kind < 0, format!("{who}は、名乗るより先に言った。「{need}。{cap}へ来ていただく」")),
+        (pu.motive == M_RAIN, format!("{who}は、乾いた道をはるばる来たらしかった。「{need}。宮廷へお越し願いたい」")),
+        (true, format!("{who}が言った。「{need}。宮廷へお越し願いたい」")),
+    ])
+}
 
 fn motive_words(m: u8, title: &str) -> String {
     match m {
@@ -1480,7 +1638,17 @@ fn motive_own(m: u8) -> &'static str {
 fn audience_line(w: &World, i: usize) -> String {
     let pu = w.player.pursuits[i];
     let lord = lord_ref(w, pu.lord).unwrap_or_else(|| n::person_ref(w, pu.lord, RefStyle::Trade, w.day));
-    format!("{lord}は、あなたを値踏みするように見た。「{}。仕えてもらいたい」", motive_own(pu.motive))
+    let t = traits(w, pu.lord);
+    let own = motive_own(pu.motive);
+    let cm = gift::court_of(w, pu.realm).filter(|&c| w.present(c));
+    choose(w, pu.realm.0 as u64 + 3000, pu.last.0 as i64, &[
+        (t.bold >= 30 && t.kind < 10, format!("{lord}は、あなたを値踏みするように見た。「{own}。仕えてもらいたい」")),
+        (t.kind >= 20, format!("{lord}は、玉座を下りてあなたを迎えた。「遠いところを、よく来てくれた。{own}。力を貸してはもらえまいか」")),
+        (t.traditional >= 30, format!("{lord}は、型どおりの言葉であなたを迎え、それから声を落とした。「{own}。わが宮廷に仕えよ」")),
+        (cm.is_some(), format!("{lord}は、傍らの{}に目をやってから、あなたに向き直った。「この者が、そなたは桁が違うと言う。{own}。仕えてもらいたい」", cm.map_or(String::new(), |c| who(w, c, w.day)))),
+        (t.sociable >= 30, format!("{lord}は、あなたを見るなり身を乗り出した。「噂の主は、そなたか。{own}。仕えてくれぬか」")),
+        (true, format!("{lord}は、しばらく黙ってあなたを見ていた。「{own}。仕えてもらいたい」")),
+    ])
 }
 
 /// What the traveller has been told by this court, and what stands open.
@@ -1494,17 +1662,13 @@ pub fn view_lines(w: &World, i: usize) -> Vec<String> {
             let envoy = w.log.get(pu.last).filter(|e| e.kind == EventKind::Court && e.a == 2).map(|e| e.third).filter(|p| p.is_some());
             let who = envoy.map_or(format!("{rname}の使い"), |e| format!("{rname}の使いの{}", n::person_ref(w, e, RefStyle::Trade, day)));
             let title = lord_title(w, pu.realm);
-            v.push(if pu.stalls == 0 {
-                format!("{who}が言った。「{}。宮廷へお越し願いたい」", motive_words(pu.motive, title))
-            } else {
-                format!("{who}が言った。「先のお返事は{title}に伝えてございます。それでも、いま一度と仰せです。{}。宮廷へお越し願いたい」", motive_words(pu.motive, title))
-            });
+            let _ = title;
+            v.push(envoy_summons(w, i, &who));
         }
         A_AUDIENCE => v.push(if w.player.loc == capital(w, pu.realm) { audience_line(w, i) } else { format!("{}で、宮廷があなたを待っている。", n::sname(w, capital(w, pu.realm))) }),
         A_MATCH => {
-            let c = w.log.get(pu.last).filter(|e| e.kind == EventKind::Court && e.a == 3).map(|e| e.third).filter(|p| p.is_some());
-            if let Some(c) = c {
-                v.push(format!("{rname}の宮廷の口ききで、{}との縁組みの話が来ている。", n::person_ref(w, c, RefStyle::Trade, day)));
+            if let Some(e) = w.log.get(pu.last).filter(|e| e.kind == EventKind::Court && e.a == 3 && e.third.is_some()) {
+                v.push(format!("{rname}の宮廷の口ききで、{}との縁組みの話が来ている。{}", n::person_ref(w, e.third, RefStyle::Trade, day), match_reason(w, e)));
             }
         }
         A_TASK => v.extend(task_line(w, i)),
@@ -1580,10 +1744,26 @@ pub fn intrigue_text(w: &World, ev: &Event, at: &str) -> String {
         FOUND_OUT => format!("{at}{}が、旅の者の話が偽りだったことを{}に伝えた。", tr(ev.actor), tr(ev.patient)),
         AUDIENCE => format!("{at}{}が、{}の前に通された。", tr(PLAYER), tr(ev.actor)),
         WATCH_REPORT => {
+            let t = traits(w, ev.actor);
+            let x = tr(ev.actor);
+            let lord = if ev.patient.is_some() { tr(ev.patient) } else { "宮廷".to_string() };
             if ev.b >= 2 {
-                format!("{at}{}が、旅の者の近ごろの術のことを書き送った。", tr(ev.actor))
+                choose(w, ev.id.0 as u64, 0, &[
+                    (t.diligent >= 30, format!("{at}{x}が、旅の者がこの百二十日に使った術を、日付と場所を添えて{}つ書き出し、{lord}に送った。", n::kanji(ev.b))),
+                    (t.kind >= 30, format!("{at}{x}は迷ったすえ、旅の者の近ごろの術のことを{lord}に書き送った。")),
+                    (true, format!("{at}{x}が、旅の者の近ごろの術のことを{lord}に書き送った。")),
+                ])
+            } else if ev.b == 1 {
+                choose(w, ev.id.0 as u64, 0, &[
+                    (t.diligent >= 30, format!("{at}{x}が、旅の者は術をひとつ使ったきりで、あとは変わりがないと{lord}に書き送った。")),
+                    (true, format!("{at}{x}が、旅の者に目立った動きはないと{lord}に書き送った。")),
+                ])
             } else {
-                format!("{at}{}が、旅の者は変わりなく過ごしていると書き送った。", tr(ev.actor))
+                choose(w, ev.id.0 as u64, 0, &[
+                    (t.diligent < 0 && ev.causes.first().and_then(|&c| w.log.get(c)).map_or(false, |c| c.kind == EventKind::Intrigue && c.a == WATCH_REPORT), format!("{at}{x}が、前と同じ短い文を{lord}に送った。旅の者に変わりはない、と。")),
+                    (t.sociable >= 30, format!("{at}{x}が、旅の者に変わったところはないと、近所の噂話まで添えた長い手紙を{lord}に送った。")),
+                    (true, format!("{at}{x}が、旅の者は変わりなく過ごしていると{lord}に書き送った。")),
+                ])
             }
         }
         LET_GO => format!("{at}{}の宮廷は、旅の者のことを追わなかった。", realm(ev.b)),

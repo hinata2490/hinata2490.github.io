@@ -984,6 +984,12 @@ fn routine(w: &World, p: &Person, st: &Settlement) -> String {
     let tick = now / 6;
     let pk = |lines: &[&'static str]| pick(w, key, tick, lines).to_string();
     let someone_ill = st.residents.iter().any(|&r| matches!(w.p(r).health, Health::Ill { severity: 2..=9, .. } | Health::Bedridden { .. }));
+    if p.folk == crate::folk::ELF {
+        let lines = crate::elves::doing(p.occupation, month as i32);
+        if !lines.is_empty() {
+            return pk(lines);
+        }
+    }
     match p.occupation {
         Farmer => {
             if reaping {
