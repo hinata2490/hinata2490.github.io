@@ -319,7 +319,8 @@ pub fn mutate(w: &World, here: SettleId, l: &Lore, generation: bool, rng: &mut R
                 use DeathCause::*;
                 let to = match DeathCause::from_code(ev.a) {
                     Illness => [Cold, Hunger][rng.below(2) as usize],
-                    Cold | Hunger | Childbirth | OldAge | Plague => Illness,
+                    Cold | Hunger | Childbirth | OldAge | Plague | Withered => Illness,
+                    Calamity => Mishap,
                     Drowning => Fall,
                     Fall => Mishap,
                     Mishap => Drowning,

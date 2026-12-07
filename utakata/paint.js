@@ -234,7 +234,7 @@
     } else if (t === 'river') {
       R.push({ d: 1, r: makeRidge(seed, 'far', A, { base: yH - 0.01, amp: 0.07, freq: 2.4, peaks: [{ x: peakX, h: 0.05, wl: 0.25, wr: 0.3 }] }) });
       R.push({ d: 0.68, grove: true, r: makeRidge(seed, 'mid', A, { base: yH + 0.01, amp: 0.06, freq: 1.6 }) });
-      S.river = { x0: A * (0.5 + S.side * r.range(-0.05, 0.08)), x1: A * (0.5 - S.side * r.range(0.2, 0.34)), w: r.range(0.13, 0.19), m: r.range(0.03, 0.07) };
+      S.river = { x0: A * (0.5 + S.side * r.range(-0.05, 0.08)), x1: A * (0.5 - S.side * r.range(0.2, 0.34)), w: r.range(0.17, 0.24), m: r.range(0.03, 0.07) };
     } else { // mountain
       R.push({ d: 0.92, snowcap: true, r: makeRidge(seed, 'far', A, { base: yH - 0.02, amp: 0.05, freq: 2.2, peaks: [{ x: peakX, h: 0.34, wl: r.range(0.42, 0.6), wr: r.range(0.42, 0.6), p: 1.25 }] }) });
       R.push({ d: 0.62, cedar: 0.6, r: makeRidge(seed, 'mid', A, { base: yH + 0.01, amp: 0.13, freq: 1.4, sharp: true, rise: { x: S.fx, w: 0.5, h: 0.08 } }) });
@@ -271,26 +271,26 @@
   // village sites: a fixed ordered list per place, the village grows outward along it
   function makeSites(S) {
     var p = S.p, r = makeRng(S.seed, 'sites'), out = [], tries = 0;
-    var scaleAt = function (y) { return 0.026 * (y - S.yH + 0.03) / (S.vy - S.yH + 0.03); };
+    var scaleAt = function (y) { return 0.042 * (y - S.yH + 0.03) / (S.vy - S.yH + 0.03); };
     S.houseScale = scaleAt;
     var cand = [];
     for (var i = 0; i < 260; i++) {
       var gx = r.gauss(), gz = r.gauss();
-      cand.push({ u: gx * 0.16, v: gz * 0.03, pri: Math.sqrt(gx * gx + gz * gz) + r() * 0.5, a: r(), b: r(), c: r(), d: r() });
+      cand.push({ u: gx * 0.2, v: gz * 0.035, pri: Math.sqrt(gx * gx + gz * gz) + r() * 0.5, a: r(), b: r(), c: r(), d: r() });
     }
     cand.sort(function (a, b) { return a.pri - b.pri; });
     var nWant = ({ hamlet: clamp(Math.round(3 + p.households * 0.12), 4, 9), village: clamp(Math.round(7 + p.households * 0.09), 9, 22), town: clamp(Math.round(14 + p.households * 0.11), 20, 46) })[p.kind];
     var spread = ({ hamlet: 0.75, village: 1, town: 1.35 })[p.kind];
     for (var j = 0; j < cand.length && out.length < nWant + 8; j++) {
       var c = cand[j], y = S.vy + c.v * spread, x = S.vx + c.u * spread * (S.vy - S.yH + 0.05) / 0.12;
-      if (y < S.yH + 0.012 || y > S.vy + 0.08) continue;
+      if (y < S.yH + 0.02 || y > S.vy + 0.09) continue;
       var s = scaleAt(y);
       if (S.water(x, y + 0.004) || S.water(x - s * 1.5, y) || S.water(x + s * 1.5, y)) continue;
       if (x < 0.02 || x > S.A - 0.02) continue;
       var ok = true;
       for (var k = 0; k < out.length; k++) {
         var o = out[k];
-        if (Math.abs(o.x - x) < s * 1.15 && Math.abs(o.y - y) < s * 0.42) { ok = false; break; }
+        if (Math.abs(o.x - x) < s * 1.25 && Math.abs(o.y - y) < s * 0.5) { ok = false; break; }
       }
       if (!ok) continue;
       out.push({ x: x, y: y, s: s, a: c.a, b: c.b, c: c.c, d: c.d, idx: out.length });
@@ -467,16 +467,17 @@
     if (S.moon) {
       var M = S.moon;
       var mg = g.createRadialGradient(M.x, M.y, M.r, M.x, M.y, M.r * 5);
-      mg.addColorStop(0, css(ink.sun, 0.22 * M.illum)); mg.addColorStop(1, css(ink.sun, 0));
+      mg.addColorStop(0, css(ink.sun, (p.time === 'night' ? 0.22 : 0.05) * M.illum)); mg.addColorStop(1, css(ink.sun, 0));
       g.fillStyle = mg; g.beginPath(); g.arc(M.x, M.y, M.r * 5, 0, TAU); g.fill();
-      g.fillStyle = css(mixc(ink.skyTop, ink.sun, 0.18)); g.beginPath(); g.arc(M.x, M.y, M.r, 0, TAU); g.fill();
-      // lit part
-      var ph = M.phase, waxing = ph < 0.5, k = Math.cos(ph * TAU);
-      g.fillStyle = css(ink.sun);
-      g.beginPath();
-      g.arc(M.x, M.y, M.r, -Math.PI / 2, Math.PI / 2, !waxing);
-      g.ellipse(M.x, M.y, Math.abs(k) * M.r, M.r, 0, Math.PI / 2, -Math.PI / 2, (k > 0) === waxing ? !waxing : waxing);
-      g.fill();
+      if (p.time === 'night') { g.fillStyle = css(mixc(ink.skyTop, ink.sun, 0.12)); g.beginPath(); g.arc(M.x, M.y, M.r, 0, TAU); g.fill(); }
+      // lit part: drawn waxing, mirrored when waning
+      var ph = M.phase, k = Math.cos(ph * TAU);
+      g.save(); g.translate(M.x, M.y); if (ph > 0.5) g.scale(-1, 1);
+      g.fillStyle = css(p.time === 'night' ? ink.sun : mixc(ink.sun, ink.skyMid, 0.35));
+      g.beginPath(); g.moveTo(0, -M.r);
+      g.arc(0, 0, M.r, -Math.PI / 2, Math.PI / 2, false);
+      g.ellipse(0, 0, Math.max(0.0001, Math.abs(k) * M.r), M.r, 0, Math.PI / 2, -Math.PI / 2, k > 0);
+      g.fill(); g.restore();
     }
     // sun
     if (p.time === 'dusk' && (p.weather === 'clear' || p.weather === 'cloud' || p.weather === 'drought')) {
@@ -522,20 +523,25 @@
     g.restore();
   }
   function drawThunderhead(g, S) {
-    var ink = S.ink, rr = makeRng(S.seed, 'thunder'), x0 = S.A * (S.side < 0 ? 0.62 : 0.18), yb = S.yH - 0.02;
-    var cols = cloudCols(S, 0);
-    var gr = g.createLinearGradient(0, yb - 0.3, 0, yb);
-    gr.addColorStop(0, css(cols[0])); gr.addColorStop(0.7, css(mixc(cols[0], cols[1], 0.5))); gr.addColorStop(1, css(cols[1], 0.4));
-    g.fillStyle = gr;
-    var w = 0.32;
-    for (var i = 0; i < 26; i++) {
-      var u = i / 25, h = Math.sin(Math.PI * u);
-      var r = 0.03 + 0.05 * h * rr.range(0.7, 1.1);
-      g.beginPath(); g.arc(x0 + u * w, yb - h * 0.22 * rr.range(0.8, 1.05), r, 0, TAU); g.fill();
-      g.beginPath(); g.arc(x0 + u * w, yb - h * 0.1, r * 1.2, 0, TAU); g.fill();
+    var ink = S.ink, rr = makeRng(S.seed, 'thunder'), x0 = S.A * (S.side < 0 ? 0.58 : 0.2), yb = S.yH - 0.01;
+    var cols = cloudCols(S, 0), w = 0.26, H = 0.3;
+    var blobs = [];
+    // a tower of billows: rows narrowing upward, each lump a different size
+    for (var row = 0; row < 7; row++) {
+      var v = row / 6, rw = w * (1 - 0.55 * v) * (0.9 + 0.2 * rr()), cy = yb - v * H, cx = x0 + w / 2 + (rr() - 0.5) * 0.03 + v * 0.03;
+      var n = 3 + ((1 - v) * 4 | 0);
+      for (var k = 0; k < n; k++) blobs.push([cx - rw / 2 + rw * (k + 0.5) / n + rr.range(-0.01, 0.01), cy + rr.range(-0.01, 0.01), rw / n * rr.range(0.75, 1.05)]);
     }
+    var gr = g.createLinearGradient(0, yb - H - 0.05, 0, yb);
+    gr.addColorStop(0, css(cols[0])); gr.addColorStop(0.75, css(mixc(cols[0], cols[1], 0.35))); gr.addColorStop(1, css(cols[1]));
+    g.save(); g.beginPath(); g.rect(0, 0, S.A, yb); g.clip();
+    g.fillStyle = gr;
+    blobs.forEach(function (b) { g.beginPath(); g.arc(b[0], b[1], b[2], 0, TAU); g.fill(); });
+    // shadow side: a second block
+    g.fillStyle = css(mixc(cols[1], ink.skyMid, 0.4), 0.5);
+    blobs.forEach(function (b) { g.beginPath(); g.arc(b[0] + b[2] * 0.45, b[1] + b[2] * 0.35, b[2] * 0.7, 0, TAU); g.fill(); });
+    g.restore();
   }
-
   function drawRanges(g, S) {
     var ink = S.ink, A = S.A, p = S.p;
     var landClip = S.shore ? function () { g.beginPath(); var sx = S.shoreX(S.yH) + S.side * 0.02; if (S.side < 0) g.rect(0, -1, sx, 3); else g.rect(sx, -1, A, 3); g.clip(); } : null;
@@ -650,56 +656,85 @@
   }
   function drawFields(g, S) {
     var ink = S.ink, p = S.p, rr = makeRng(S.seed, 'fields'), A = S.A;
-    var y0 = S.vy + 0.02, y1 = 0.97, nr = 6;
+    var y0 = S.vy + 0.03, y1 = 1.0, nr = 9;
     var tones = fieldTones(S);
-    var vpx = S.vx + S.side * 0.2, vpy = S.yH - 0.25;
-    var bottoms = [], bx = -0.6;
-    while (bx < A + 0.6) { bottoms.push(bx); bx += rr.range(0.18, 0.42); }
+    var vpx = S.vx + S.side * 0.15, vpy = S.yH - 0.3;
     var rows = [];
-    for (var k = 0; k <= nr; k++) rows.push(y0 + (y1 - y0) * Math.pow(k / nr, 1.45) + (k > 0 && k < nr ? rr.range(-0.006, 0.006) : 0));
-    var bund = mixc(tones ? tones[1] : ink.tree2, ink.dark, S.snow > 0.8 ? 0.55 : 0.3);
-    if (S.snow > 0.8) bund = mixc(ink.tree, ink.snowShade, 0.25);
+    for (var k = 0; k <= nr; k++) rows.push(y0 + (y1 - y0) * Math.pow(k / nr, 1.5) + (k > 0 && k < nr ? rr.range(-0.004, 0.004) : 0));
+    var bund = tones ? mixc(tones[1], ink.dark, S.snow > 0.8 ? 0.25 : 0.22) : mixc(ink.near, ink.dark, 0.25);
     var xAt = function (b, y) { return vpx + (b - vpx) * (y - vpy) / (1 - vpy); };
+    var segs = [];
     for (var r = 0; r < nr; r++) {
       var ya = rows[r], yb = rows[r + 1], nearness = (r + 0.5) / nr;
-      for (var i = 0; i < bottoms.length - 1; i++) {
-        var col;
+      // each strip is cut into a few irregular plots; cuts follow the perspective lines
+      var cuts = [-0.8], n = 1 + (rr() * 3 | 0), last = -1;
+      for (var c = 0; c < n; c++) cuts.push(rr.range(-0.2, A + 0.2));
+      cuts.push(A + 0.8); cuts.sort(function (a, b) { return a - b; });
+      for (var i = 0; i < cuts.length - 1; i++) {
+        var col, ti;
         if (!tones) { // flooded paddies: each a mirror of the sky
-          col = mixc(mixc(ink.skyLow, ink.skyMid, rr.range(0.0, 0.4)), ink.skyTop, 0.1 + 0.45 * nearness);
-          if (rr() < 0.25) col = mixc(ink.near, ink.tree2, 0.3); // a few already green
-        } else col = tones[(i + r * 2 + (rr() * 3 | 0)) % tones.length];
+          col = mixc(mixc(ink.skyLow, ink.skyMid, rr.range(0.0, 0.35)), ink.skyTop, 0.05 + 0.4 * nearness);
+          if (rr() < 0.2) col = mixc(ink.near, ink.tree2, 0.3);
+        } else { do { ti = rr() * tones.length | 0; } while (ti === last && tones.length > 1); last = ti; col = tones[ti]; }
+        var b0 = cuts[i], b1 = cuts[i + 1];
         g.fillStyle = css(col);
-        var b0 = bottoms[i], b1 = bottoms[i + 1];
         poly(g, [xAt(b0, ya), ya, xAt(b1, ya), ya, xAt(b1, yb), yb, xAt(b0, yb), yb]); g.fill();
-        if (S.snow > 0.3 && S.snow <= 0.8) { // snowmelt: patches
-          g.fillStyle = css(ink.snow, 0.92);
-          var cx = lerp(xAt(b0, ya), xAt(b1, yb), rr()), cy = lerp(ya, yb, rr.range(0.2, 0.8));
-          g.beginPath(); g.ellipse(cx, cy, (yb - ya) * rr.range(1.5, 4), (yb - ya) * 0.3, 0, 0, TAU); g.fill();
+        segs.push([b0, b1, ya, yb]);
+        if (S.snow > 0.3 && S.snow <= 0.8) { // snowmelt: patches of old snow
+          g.fillStyle = css(ink.snow, 0.95);
+          for (var q = 0; q < 2; q++) {
+            var cx = lerp(xAt(b0, ya), xAt(b1, yb), rr()), cy = lerp(ya, yb, rr.range(0.3, 0.7));
+            g.beginPath(); g.ellipse(cx, cy, (yb - ya) * rr.range(2, 6), (yb - ya) * 0.32, 0, 0, TAU); g.fill();
+          }
         }
       }
-    }
-    // bunds: the key-block lines between paddies
-    g.strokeStyle = css(bund); g.lineCap = 'round';
-    for (var r2 = 1; r2 < nr; r2++) { g.lineWidth = 0.0008 + 0.0022 * r2 / nr; g.beginPath(); g.moveTo(-0.1, rows[r2]); g.lineTo(A + 0.1, rows[r2]); g.stroke(); }
-    for (var i2 = 0; i2 < bottoms.length; i2++) {
-      g.beginPath();
-      for (var r3 = 0; r3 < nr; r3++) {
-        var w = 0.0008 + 0.0025 * r3 / nr; g.lineWidth = w;
-        g.moveTo(xAt(bottoms[i2], rows[r3]), rows[r3]); g.lineTo(xAt(bottoms[i2], rows[r3 + 1]), rows[r3 + 1]);
-      }
-      g.stroke();
-    }
-    S.fieldRows = rows; S.fieldX = xAt; S.fieldBottoms = bottoms;
-    if (p.weather === 'drought') {
-      g.strokeStyle = css(mixc(tones[1], ink.dark, 0.35), 0.6); g.lineWidth = 0.0009;
-      for (var c = 0; c < 70; c++) {
-        var cx2 = rr() * A, cy2 = lerp(y0, y1, Math.pow(rr(), 0.6)), s = 0.01 * (cy2 - S.yH) / 0.3;
-        g.beginPath(); g.moveTo(cx2, cy2);
-        for (var q = 0; q < 4; q++) { cx2 += rr.range(-s, s); cy2 += rr.range(-s, s) * 0.3; g.lineTo(cx2, cy2); }
+      // furrows / rows of plants: fine horizontal lines inside the strip, only on the near strips
+      if (r >= 3 && !S.flooded && S.snow <= 0.8) {
+        g.strokeStyle = css(mixc(tones ? tones[0] : ink.near, ink.dark, 0.12), 0.35); g.lineWidth = 0.0007 + 0.0008 * nearness;
+        var nf = 3 + r;
+        g.beginPath();
+        for (var fq = 1; fq < nf; fq++) { var fy = lerp(ya, yb, fq / nf); g.moveTo(-0.1, fy); g.lineTo(A + 0.1, fy); }
         g.stroke();
       }
     }
-    if (p.harvest) drawHarvest(g, S, rows, xAt, bottoms, rr);
+    // bunds: the key-block lines between paddies
+    g.strokeStyle = css(bund, 0.75); g.lineCap = 'round';
+    for (var r2 = 1; r2 < nr; r2++) { g.lineWidth = 0.0007 + 0.002 * r2 / nr; g.beginPath(); g.moveTo(-0.1, rows[r2]); g.lineTo(A + 0.1, rows[r2]); g.stroke(); }
+    for (var sI = 0; sI < segs.length; sI++) {
+      var sg = segs[sI]; if (sg[0] < -0.5) continue;
+      g.lineWidth = 0.0007 + 0.002 * (sg[2] - y0) / (y1 - y0);
+      g.beginPath(); g.moveTo(xAt(sg[0], sg[2]), sg[2]); g.lineTo(xAt(sg[0], sg[3]), sg[3]); g.stroke();
+    }
+    S.fieldRows = rows; S.fieldX = xAt;
+    if (p.weather === 'drought') {
+      g.strokeStyle = css(mixc(tones[1], ink.dark, 0.35), 0.6); g.lineWidth = 0.0009;
+      for (var cI = 0; cI < 70; cI++) {
+        var cx2 = rr() * A, cy2 = lerp(y0, y1, Math.pow(rr(), 0.6)), sc = 0.012 * (cy2 - S.yH) / 0.3;
+        g.beginPath(); g.moveTo(cx2, cy2);
+        for (var q2 = 0; q2 < 4; q2++) { cx2 += rr.range(-sc, sc); cy2 += rr.range(-sc, sc) * 0.3; g.lineTo(cx2, cy2); }
+        g.stroke();
+      }
+    }
+    if (p.harvest) drawHarvest(g, S, rows, xAt, null, rr);
+    drawHedgerows(g, S, rows);
+  }
+  // lines of trees along field edges: they break the plane and carry the eye in depth
+  function drawHedgerows(g, S, rows) {
+    var ink = S.ink, rr = makeRng(S.seed, 'hedge'), A = S.A;
+    var lines = [{ r: 1 + (rr() * 2 | 0), from: rr.range(0, 0.3), len: rr.range(0.25, 0.5) }, { r: 3 + (rr() * 2 | 0), from: rr.range(0.4, 0.8), len: rr.range(0.15, 0.35) }];
+    for (var i = 0; i < lines.length; i++) {
+      var L = lines[i], y = rows[L.r], s = S.houseScale(y);
+      var depth = clamp(1 - (y - S.yH) / 0.3, 0, 1) * 0.4;
+      var dc = ink.atm(mixc(ink.tree, ink.dark, 0.25), depth), lc = ink.atm(S.maple ? mixc(ink.bloom, ink.tree2, 0.4) : ink.tree2, depth);
+      var x0 = (S.side < 0 ? A * (1 - L.from - L.len) : A * L.from), x1 = x0 + A * L.len;
+      for (var x = x0; x < x1; x += s * rr.range(0.5, 0.9)) {
+        if (S.water(x, y) || Math.abs(x - S.vx) < 0.12) continue;
+        var rr2 = makeRng(S.seed, 'h' + i + ':' + Math.round(x * 1000));
+        var r = s * rr.range(0.5, 0.85);
+        if (S.bare) bareTree(g, x, y, r * 3.2, dc, rr2, r * 0.12);
+        else crown(g, x, y - r * 0.6, r, dc, lc, rr2, S.snow > 0.5 ? ink.atm(ink.snow, depth) : null);
+      }
+    }
   }
   function drawHarvest(g, S, rows, xAt, bottoms, rr) {
     var ink = S.ink, A = S.A;
@@ -707,7 +742,7 @@
     var shade = mixc(straw, ink.dark, 0.4);
     // drying racks on the far rows, stooks on the near ones
     for (var r = 0; r < rows.length - 1; r++) {
-      var y = rows[r + 1] - (rows[r + 1] - rows[r]) * 0.35, s = 0.016 * (y - S.yH) / 0.2;
+      var y = rows[r + 1] - (rows[r + 1] - rows[r]) * 0.35, s = S.houseScale(y) * 0.45;
       if (r < 2) {
         var x0 = rr() * A * 0.6, x1 = x0 + rr.range(0.15, 0.4);
         g.fillStyle = css(shade); g.fillRect(x0, y - s * 0.9, x1 - x0, s * 0.55);
@@ -745,7 +780,7 @@
     // the bank edge: a thin dark line under the water body reads as the near bank
     g.save(); g.translate(0, 0.003); g.fillStyle = css(mixc(ink.near, ink.dark, 0.45)); g.fill(); g.restore();
     g.clip();
-    var top = mixc(ink.skyLow, ink.haze, 0.3), deep = mixc(ink.water, ink.dark, S.dark ? 0.25 : 0.12);
+    var top = mixc(ink.skyLow, ink.haze, 0.2), deep = mixc(mixc(ink.skyTop, ink.water, 0.5), ink.dark, S.dark ? 0.35 : 0.1);
     var gr = g.createLinearGradient(0, yH, 0, 1);
     gr.addColorStop(0, css(top)); gr.addColorStop(0.45, css(mixc(top, deep, 0.6))); gr.addColorStop(1, css(deep));
     g.fillStyle = gr; g.fillRect(0, yH - 0.01, A, 1.1 - yH);
@@ -958,8 +993,34 @@
     g.fillStyle = css(cap); poly(g, [gate - s * 1.35, y - h * 2.05, gate + s * 1.35, y - h * 2.05, gate + s * 0.9, y - h * 2.7, gate - s * 0.9, y - h * 2.7]); g.fill();
   }
 
+  // villages sit in a grove: a dark mass behind the roofs makes them read
+  function drawVillageGrove(g, S) {
+    var ink = S.ink, rr = makeRng(S.seed, 'vgrove'), hs = S.houses;
+    var minX = 9, maxX = -9, minY = 9;
+    for (var i = 0; i < hs.length; i++) { minX = Math.min(minX, hs[i].x); maxX = Math.max(maxX, hs[i].x); minY = Math.min(minY, hs[i].y); }
+    var cedar = S.terrain === 'forest' || S.terrain === 'mountain' || rr() < 0.35;
+    var dc = ink.atm(mixc(ink.tree, ink.dark, 0.3), 0.18), lc = ink.atm(mixc(ink.tree, ink.tree2, 0.45), 0.18);
+    var snowy = S.snow > 0.5;
+    var x0 = minX - 0.08, x1 = maxX + 0.08, s0 = S.houseScale(minY);
+    for (var x = x0; x < x1; x += s0 * rr.range(0.35, 0.7)) {
+      var u = (x - x0) / (x1 - x0), env = Math.pow(Math.sin(Math.PI * u), 0.6);
+      var y = minY + rr.range(-0.006, 0.01), h = s0 * rr.range(1.6, 3.2) * (0.35 + 0.65 * env);
+      if (S.water(x, y)) continue;
+      var tr = makeRng(S.seed, 'vg' + Math.round(x * 1000));
+      if (cedar && rr() < 0.75) {
+        g.fillStyle = css(dc); spire(g, x, y, h * 1.3, h * 0.34, 0);
+        if (snowy) { g.fillStyle = css(ink.atm(ink.snow, 0.2), 0.85); for (var k = 0; k < 3; k++) { var yy = y - h * (0.3 + k * 0.28); g.fillRect(x - h * 0.12 * (1.2 - k * 0.3), yy, h * 0.18 * (1.2 - k * 0.3), h * 0.035); } }
+      } else if (S.bare) {
+        bareTree(g, x, y, h * 1.2, dc, tr, s0 * 0.08);
+      } else {
+        crown(g, x, y - h * 0.45, h * 0.5, dc, lc, tr, snowy ? ink.atm(ink.snow, 0.2) : null);
+      }
+    }
+  }
+
   function drawVillage(g, S) {
     var ink = S.ink, p = S.p, rr = makeRng(S.seed, 'vtrees');
+    drawVillageGrove(g, S);
     var items = [];
     S.houses.forEach(function (h) { items.push({ y: h.y, h: h }); });
     S.vtrees.forEach(function (t) { items.push({ y: t.y - 0.004, t: t }); });
@@ -1129,27 +1190,15 @@
       var dir = (bI % 3 === 2) ? -inward : inward;
       var len = rr.range(0.08, 0.2) * (1.1 - tt * 0.4) * (dir === inward ? 1.2 : 0.55);
       var ex = a0[0] + dir * len, ey = a0[1] - rr.range(-0.01, 0.06) + (sp === 'willow' ? -0.03 : 0);
-      g.lineWidth = W0 * (1 - 0.7 * tt) * 0.9;
-      g.beginPath(); g.moveTo(a0[0], a0[1]); g.quadraticCurveTo(lerp(a0[0], ex, 0.5), a0[1] - rr.range(0.01, 0.05), ex, ey); g.stroke();
+      g.fillStyle = css(trunk);
+      taper(g, a0[0], a0[1], lerp(a0[0], ex, 0.5), a0[1] - rr.range(0.01, 0.05), ex, ey, W0 * (1 - 0.7 * tt) * 1.1, W0 * 0.12);
       pads.push([ex, ey, rr.range(0.05, 0.09) * (sp === 'pine' ? 1 : 1.25)]);
       if (rr() < 0.6) pads.push([lerp(a0[0], ex, 0.55), lerp(a0[1], ey, 0.5) - 0.012, rr.range(0.035, 0.06)]);
     }
     pads.push([topX, topY - 0.01, 0.08]);
     if (sp === 'pine') {
-      pads.forEach(function (pd) {
-        var x = pd[0], y = pd[1], r = pd[2];
-        // flat-bottomed cloud of needles: dark mass, lighter top, needle fringe
-        g.fillStyle = css(foliage);
-        g.beginPath(); g.ellipse(x, y, r, r * 0.34, 0, 0, TAU); g.fill();
-        g.beginPath(); g.ellipse(x - r * 0.35, y - r * 0.15, r * 0.55, r * 0.3, 0, 0, TAU); g.fill();
-        g.beginPath(); g.ellipse(x + r * 0.35, y - r * 0.12, r * 0.5, r * 0.28, 0, 0, TAU); g.fill();
-        g.fillStyle = css(snowy ? ink.snow : foliage2);
-        g.beginPath(); g.ellipse(x, y - r * 0.22, r * 0.8, r * 0.16, 0, Math.PI, TAU); g.fill();
-        g.beginPath(); g.ellipse(x - r * 0.35, y - r * 0.33, r * 0.45, r * 0.14, 0, Math.PI, TAU); g.fill();
-        // needle tufts along the underside
-        g.strokeStyle = css(foliage); g.lineWidth = 0.0012;
-        for (var k = -10; k <= 10; k++) { var nx = x + k / 10 * r * 0.95; g.beginPath(); g.moveTo(nx, y + r * 0.2 * Math.sqrt(1 - (k / 10) * (k / 10))); g.lineTo(nx + 0.004, y + r * 0.34 * Math.sqrt(1 - (k / 10) * (k / 10)) + 0.006); g.stroke(); }
-      });
+      pads.sort(function (a, b) { return a[1] - b[1]; });
+      pads.forEach(function (pd) { pinePad(g, pd[0], pd[1], pd[2] * 1.1, foliage, foliage2, snowy ? ink.snow : null, rr); });
     } else if (sp === 'willow') {
       var wc = S.bare ? mixc(trunk, ink.haze, 0.3) : (p.season === 'spring' ? mixc(ink.tree2, ink.bloom, 0.0) : ink.tree2);
       if (p.season === 'autumn') wc = mixc(ink.field, ink.tree2, 0.4);
@@ -1169,12 +1218,68 @@
         if (sp === 'cherry') { cl = S.blossom ? mixc(ink.bloom, ink.paper, 0.2) : p.season === 'autumn' ? mixc(ink.bloom, ink.field, 0.5) : ink.tree2; }
         else { cl = (p.season === 'autumn') ? ink.bloom : p.season === 'spring' ? mixc(ink.tree2, ink.field, 0.4) : ink.tree2; }
         cd = mixc(cl, ink.dark, S.dark ? 0.5 : 0.28);
-        pads.forEach(function (pd) { crown(g, pd[0], pd[1], pd[2], cd, cl, rr, null); });
+        pads.forEach(function (pd) { lacyCrown(g, pd[0], pd[1], pd[2] * 0.95, cd, cl, trunk, rr); });
         if (S.blossom && sp === 'cherry') { // fallen petals
           g.fillStyle = css(mixc(ink.bloom, ink.paper, 0.3));
           for (var f = 0; f < 60; f++) { var fx = baseX + rr.range(-0.3, 0.3), fy = S.bank(fx) + rr.range(0.0, 0.06); g.fillRect(fx, fy, 0.003, 0.0015); }
         }
       }
+    }
+  }
+
+  function taper(g, x0, y0, cx, cy, x1, y1, w0, w1) {
+    var L = [], R = [];
+    for (var i = 0; i <= 12; i++) {
+      var t = i / 12, u = 1 - t;
+      var x = u * u * x0 + 2 * u * t * cx + t * t * x1, y = u * u * y0 + 2 * u * t * cy + t * t * y1;
+      var dx = 2 * u * (cx - x0) + 2 * t * (x1 - cx), dy = 2 * u * (cy - y0) + 2 * t * (y1 - cy), n = Math.hypot(dx, dy) || 1, w = lerp(w0, w1, t) / 2;
+      L.push(x - dy / n * w, y + dx / n * w); R.push(x + dy / n * w, y - dx / n * w);
+    }
+    var pts = L.slice(); for (var j = R.length - 2; j >= 0; j -= 2) pts.push(R[j], R[j + 1]);
+    poly(g, pts); g.fill();
+  }
+  // one shelf of pine needles: a flat underside and a scalloped top
+  function padPath(g, x, y, rx, ry, rr) {
+    var n = 4 + (rr() * 3 | 0);
+    g.beginPath(); g.moveTo(x - rx, y);
+    g.quadraticCurveTo(x, y + ry * 0.35, x + rx, y);
+    for (var k = n; k > 0; k--) {
+      var xa = x - rx + 2 * rx * k / n, xb = x - rx + 2 * rx * (k - 1) / n, mid = (xa + xb) / 2;
+      var env = Math.sin(Math.PI * (mid - x + rx) / (2 * rx));
+      g.quadraticCurveTo(mid, y - ry * (0.4 + 1.1 * env) * rr.range(0.8, 1.15), xb, y - ry * 0.25 * env);
+    }
+    g.closePath();
+  }
+  function pinePad(g, x, y, r, dark, light, snow, rr) {
+    var seedv = rr() * 1e9 | 0;
+    g.fillStyle = css(dark); padPath(g, x, y, r, r * 0.3, makeRng(seedv, 'a')); g.fill();
+    g.fillStyle = css(snow || light); padPath(g, x - r * 0.04, y - r * 0.12, r * 0.86, r * (snow ? 0.2 : 0.17), makeRng(seedv, 'a')); g.fill();
+    g.strokeStyle = css(dark); g.lineWidth = r * 0.012;
+    g.beginPath();
+    for (var k = -12; k <= 12; k++) { var u = k / 12, nx = x + u * r * 0.92, ny = y + r * 0.1 * (1 - u * u); g.moveTo(nx, ny); g.lineTo(nx + r * 0.02, ny + r * 0.09 * (1 - u * u) + r * 0.03); }
+    g.stroke();
+  }
+  // a broadleaf crown seen as many small clusters with the branches showing through
+  function lacyCrown(g, x, y, r, dark, light, branch, rr) {
+    g.strokeStyle = css(branch); g.lineCap = 'round';
+    for (var b = 0; b < 7; b++) {
+      var a = Math.PI * (1.1 + 0.8 * b / 6), ex = x + Math.cos(a) * r * 1.1, ey = y + Math.sin(a) * r * 0.6;
+      g.lineWidth = r * 0.035; g.beginPath(); g.moveTo(x, y + r * 0.3); g.quadraticCurveTo(lerp(x, ex, 0.5), lerp(y, ey, 0.2), ex, ey); g.stroke();
+    }
+    var i, px, py, rad, ang, d;
+    g.fillStyle = css(dark);
+    for (i = 0; i < 34; i++) {
+      ang = rr() * TAU; d = Math.sqrt(rr());
+      px = x + Math.cos(ang) * d * r * 1.2; py = y + Math.sin(ang) * d * r * 0.62 - r * 0.05;
+      rad = r * rr.range(0.11, 0.24);
+      g.beginPath(); g.ellipse(px, py, rad * 1.25, rad * 0.8, 0, 0, TAU); g.fill();
+    }
+    g.fillStyle = css(light);
+    for (i = 0; i < 30; i++) {
+      ang = Math.PI + rr() * Math.PI; d = Math.sqrt(rr());
+      px = x + Math.cos(ang) * d * r * 1.1; py = y + Math.sin(ang) * d * r * 0.62 - r * 0.08;
+      rad = r * rr.range(0.08, 0.18);
+      g.beginPath(); g.ellipse(px, py, rad * 1.25, rad * 0.75, 0, 0, TAU); g.fill();
     }
   }
 
@@ -1272,19 +1377,23 @@
     }
   }
   function drawSmoke(g, S, t) {
-    var ink = S.ink, p = S.p, col = S.dark ? mixc(ink.haze, ink.skyMid, 0.4) : mixc(ink.haze, ink.paper, 0.4);
-    var alpha = (p.shortage ? 0.25 : 0.5) * (p.time === 'night' ? 0.5 : 1) * (p.weather === 'rain' || p.weather === 'storm' ? 0.4 : 1);
+    var ink = S.ink, p = S.p, col = S.dark ? mixc(ink.haze, ink.skyMid, 0.3) : mixc(ink.haze, ink.paper, 0.5);
+    var alpha = (p.shortage ? 0.22 : 0.4) * (p.time === 'night' ? 0.55 : 1) * (p.weather === 'rain' || p.weather === 'storm' ? 0.4 : 1);
     var wind = S.wind * (p.weather === 'storm' ? 3 : 1);
-    g.lineCap = 'round';
+    g.lineCap = 'round'; g.lineJoin = 'round';
     for (var i = 0; i < S.smokes.length; i++) {
-      var sm = S.smokes[i], s = sm.s, H = s * (p.shortage ? 2.5 : 5);
-      g.strokeStyle = css(col, alpha);
-      g.beginPath(); g.moveTo(sm.x, sm.y);
-      for (var k = 1; k <= 12; k++) {
-        var u = k / 12;
-        g.lineTo(sm.x + wind * u * u * H * 0.9 + Math.sin(u * 6 + sm.ph + t * 0.8) * s * 0.18 * u, sm.y - u * H);
+      var sm = S.smokes[i], s = sm.s, H = s * (p.shortage ? 2.2 : 4.5);
+      var gr = g.createLinearGradient(0, sm.y, 0, sm.y - H);
+      gr.addColorStop(0, css(col, alpha)); gr.addColorStop(0.5, css(col, alpha * 0.6)); gr.addColorStop(1, css(col, 0));
+      g.strokeStyle = gr;
+      for (var pass = 0; pass < 2; pass++) {
+        g.beginPath(); g.moveTo(sm.x, sm.y);
+        for (var k = 1; k <= 14; k++) {
+          var u = k / 14;
+          g.lineTo(sm.x + wind * u * u * H * 1.1 + Math.sin(u * 5 + sm.ph + t * 0.6) * s * 0.12 * u, sm.y - u * H * (1 - 0.35 * u * Math.abs(wind)));
+        }
+        g.lineWidth = s * (p.shortage ? 0.12 : 0.22) * (pass ? 2.2 : 1); g.stroke();
       }
-      g.lineWidth = s * (p.shortage ? 0.12 : 0.28); g.stroke();
     }
   }
   function drawFire(g, S, t) {

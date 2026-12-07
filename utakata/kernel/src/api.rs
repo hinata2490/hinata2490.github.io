@@ -276,6 +276,8 @@ fn cause_key(c: DeathCause) -> &'static str {
         DeathCause::Fall => "fall",
         DeathCause::Mishap => "mishap",
         DeathCause::Plague => "plague",
+        DeathCause::Withered => "withered",
+        DeathCause::Calamity => "calamity",
     }
 }
 
@@ -290,6 +292,8 @@ fn cause_name(c: DeathCause) -> &'static str {
         DeathCause::Fall => "転落",
         DeathCause::Mishap => "不慮の事故",
         DeathCause::Plague => "流行り病",
+        DeathCause::Withered => "急な衰え",
+        DeathCause::Calamity => "地崩れ",
     }
 }
 

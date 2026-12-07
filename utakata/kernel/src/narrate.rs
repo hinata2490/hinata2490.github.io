@@ -517,6 +517,8 @@ fn cause_word(c: DeathCause) -> &'static str {
         DeathCause::Fall => "転落の事故で",
         DeathCause::Mishap => "不慮の事故で",
         DeathCause::Plague => "流行り病で",
+        DeathCause::Withered => "急な衰えで",
+        DeathCause::Calamity => "地崩れで",
     }
 }
 
@@ -1466,6 +1468,15 @@ fn render_death(w: &World, ev: &Event, at: &str, st: Option<&Settlement>) -> Str
             (1, _) => format!("{at}{who}も流行り病に連れていかれた。{years}"),
             _ => format!("{at}{who}が流行り病で亡くなった。{years}"),
         },
+        DeathCause::Withered => match v(2) {
+            0 => format!("{at}前の晩まで変わりのなかった{who}が、朝には冷たくなっていた。{years}"),
+            _ => format!("{at}{who}がひと晩のうちに枯れるように衰え、息を引き取った。{years}"),
+        },
+        DeathCause::Calamity => match v(3) {
+            0 => format!("{at}大地が揺れて家々が崩れ、{who}が梁の下敷きになって亡くなった。{years}"),
+            1 => format!("{at}崩れた屋根の下から、{who}は息のないまま運び出された。{years}"),
+            _ => format!("{at}地崩れの日、{who}も帰らぬ人となった。{years}"),
+        },
     };
     if cause.is_accident() {
         if let Some(&wt) = ev.witnesses.first() {
@@ -1991,6 +2002,8 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
                     DeathCause::Fall => "転落の事故で、".to_string(),
                     DeathCause::Mishap => "不慮の事故で、".to_string(),
                     DeathCause::Plague => format!("{}を襲った流行り病にかかり、", kind_word(w.s(ev.place))),
+                    DeathCause::Withered => "ひと晩のうちに理由の分からぬ衰えに襲われ、".to_string(),
+                    DeathCause::Calamity => format!("{}の家々を崩した大揺れで、", kind_word(w.s(ev.place))),
                 };
                 let mut s = format!("{}、{why}{place}で世を去った。", date_text(day));
                 if age < 1 {
@@ -2671,6 +2684,8 @@ fn lore_body(w: &World, ev: &Event, here: SettleId, legend: bool) -> Option<Stri
                 DeathCause::Fall => format!("{aged}{x}が高い所から落ちて命を落とした"),
                 DeathCause::Mishap => format!("{aged}{x}が不慮の事故で命を落とした"),
                 DeathCause::Plague => format!("{aged}{x}が流行り病で亡くなった"),
+                DeathCause::Withered => format!("{aged}{x}がひと晩で枯れるように死んだ"),
+                DeathCause::Calamity => format!("{aged}{x}が地崩れで命を落とした"),
             }
         }
         Quarrel => format!("{}と{}が{}のことで仲たがいした", who(a), who(pt), quarrel_topic(ev.a)),

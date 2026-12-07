@@ -96,10 +96,14 @@ pub enum DeathCause {
     Mishap,
     /// The travelling fever (M1b).
     Plague,
+    /// Struck down by a working: wasted away within a night.
+    Withered,
+    /// Died when a working brought the houses down.
+    Calamity,
 }
 
 impl DeathCause {
-    pub const ALL: [DeathCause; 9] = [
+    pub const ALL: [DeathCause; 11] = [
         DeathCause::OldAge,
         DeathCause::Illness,
         DeathCause::Childbirth,
@@ -109,6 +113,8 @@ impl DeathCause {
         DeathCause::Fall,
         DeathCause::Mishap,
         DeathCause::Plague,
+        DeathCause::Withered,
+        DeathCause::Calamity,
     ];
     pub fn code(self) -> i32 {
         self as i32

@@ -65,6 +65,11 @@ pub enum Spell {
     FeverSend,
     Green,
     Restore,
+    Sicken,
+    Sever,
+    Kindle,
+    Wither,
+    Ruin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +95,7 @@ pub struct SpellDef {
     pub learned_in_play: bool,
 }
 
-pub const SPELLS: [SpellDef; 8] = [
+pub const SPELLS: [SpellDef; 13] = [
     SpellDef {
         spell: Spell::Mend,
         key: "mend",
@@ -179,7 +184,67 @@ pub const SPELLS: [SpellDef; 8] = [
         origin: "薬師の家に伝わる煎じ薬の手順。術と呼ぶにはつつましいが、芯は本物だ。",
         learned_in_play: true,
     },
+    SpellDef {
+        spell: Spell::Sicken,
+        key: "sicken",
+        name: "病み付け",
+        reading: "やみつけ",
+        tier: 2,
+        target: Target::Person,
+        effect: "ひとりの体に重い熱を入れる。命までは取らないが、長く臥せり、床上げのあとも弱りが残る。",
+        origin: "熱冷ましを裏返したもの。セヴィアの弟子のひとりが、乳母に辛くあたった主人に一度だけ使い、それきり師のもとを去った。術は、作った者の手を離れれば、どちらにも転ぶ。",
+        learned_in_play: false,
+    },
+    SpellDef {
+        spell: Spell::Sever,
+        key: "sever",
+        name: "命断ち",
+        reading: "いのちだち",
+        tier: 2,
+        target: Target::Person,
+        effect: "命の糸を断つ。ひと晩のうちに、その人は眠るように衰えて死ぬ。見た者には、急な病としか思えない。",
+        origin: "オルドが命綱を編んだ同じ年、同じ枕もとで生まれた。結べない糸を前に、長い苦しみだけでも終わらせてやりたいと願ったのが、はじまりだった。",
+        learned_in_play: false,
+    },
+    SpellDef {
+        spell: Spell::Kindle,
+        key: "kindle",
+        name: "火付け",
+        reading: "ひつけ",
+        tier: 2,
+        target: Target::Person,
+        effect: "その人の家に火を起こす。家財の大半が焼ける。火伏せを知る者には、たやすい裏返しだ。",
+        origin: "ネーラが火伏せを編むより前に、火に『起きろ』と言う法は、とうにあった。誰が作ったかを語る者はいない。",
+        learned_in_play: false,
+    },
+    SpellDef {
+        spell: Spell::Wither,
+        key: "wither",
+        name: "枯らし",
+        reading: "からし",
+        tier: 3,
+        target: Target::Place,
+        effect: "土地の実りを枯らす。刈り入れ前なら麦に病が広がり、刈り入れのあとなら蔵の麦が腐る。",
+        origin: "空返しの最初の失敗から生まれた。ディーヴァが呼び返したつもりの雲は、隣の谷の雨だった。隣の谷では、その年、麦が立ち枯れた。",
+        learned_in_play: false,
+    },
+    SpellDef {
+        spell: Spell::Ruin,
+        key: "ruin",
+        name: "地崩し",
+        reading: "じくずし",
+        tier: 3,
+        target: Target::Place,
+        effect: "大地を揺すって家々を崩す。崩れる屋根の下で、土地の人の何割かが死ぬ。何割かは、術者が決める。",
+        origin: "坑道の落盤からただひとり生き残った坑夫イェルクが、坑主の館を崩すために編んだ。館は崩れた。坑夫たちの長屋も、同じ揺れで崩れた。",
+        learned_in_play: false,
+    },
 ];
+
+/// A working that does harm.
+pub fn harmful(s: Spell) -> bool {
+    matches!(s, Spell::Sicken | Spell::Sever | Spell::Kindle | Spell::Wither | Spell::Ruin)
+}
 
 impl Spell {
     pub fn code(self) -> u8 {
@@ -479,7 +544,7 @@ fn begin_play(w: &mut World, loc: SettleId) {
         name = names::make_given(&mut rng, culture, sex);
     }
     w.player.personas.push(Persona { name, trade: 0, since: w.day });
-    w.player.spells = (0..6).collect();
+    w.player.spells = (0..6).chain(8..13).collect();
     w.player.slot = 2;
     w.player.stays.push(Stay { place: loc, from: w.day, to: 0, persona: 0 });
     let ev = w.ev(EventKind::Sojourn, loc).actor(PLAYER).a(0).b(-1).sig(0).reason(Reason::Custom);
@@ -640,6 +705,11 @@ pub fn slot_from_key(k: &str) -> Option<u8> {
 /// person); `open`: done before people's eyes, or hidden; `slot`: the time
 /// of day (default: midday when open, night when hidden).
 pub fn cast(w: &mut World, spell: Spell, target: PersonId, open: bool, slot: Option<u8>) -> Result<EventId, String> {
+    cast_with(w, spell, target, open, slot, 25)
+}
+
+/// `cast`, with the share (percent) of the people a calamity takes.
+pub fn cast_with(w: &mut World, spell: Spell, target: PersonId, open: bool, slot: Option<u8>, share: i32) -> Result<EventId, String> {
     let here = w.player.loc;
     let day = w.day;
     if w.player.travelling.is_some() {
@@ -657,7 +727,38 @@ pub fn cast(w: &mut World, spell: Spell, target: PersonId, open: bool, slot: Opt
             return Err("that person is not here".to_string());
         }
     }
+    let mut victims: Vec<PersonId> = Vec::new();
     let (patient, lives, averted, cause): (PersonId, i32, bool, EventId) = match spell {
+        Spell::Sicken => {
+            if !w.p(target).health.is_up() {
+                return Err("they are already abed".to_string());
+            }
+            (target, 1, false, EventId::NONE)
+        }
+        Spell::Sever => (target, 1, false, EventId::NONE),
+        Spell::Kindle => {
+            let h = w.p(target).household;
+            (target, w.h(h).members.len() as i32, false, EventId::NONE)
+        }
+        Spell::Wither => {
+            let pop = w.s(here).residents.len() as i32;
+            if before_harvest(w, here) <= 0 && w.s(here).food <= 0 {
+                return Err("there is nothing left here to wither".to_string());
+            }
+            (PersonId::NONE, pop, false, EventId::NONE)
+        }
+        Spell::Ruin => {
+            if !(5..=95).contains(&share) {
+                return Err("share must be 5..=95 (percent)".to_string());
+            }
+            let rs = w.s(here).residents.clone();
+            let mut order: Vec<(u64, PersonId)> = rs.iter().map(|&r| (crate::rng::hash4(w.seed, r.0 as u64, day as u64, P::DEED_WITNESS as u64 + 100), r)).collect();
+            order.sort();
+            let n = ((rs.len() as i32 * share + 50) / 100).max(1) as usize;
+            victims = order.into_iter().take(n).map(|x| x.1).collect();
+            victims.sort();
+            (PersonId::NONE, victims.len() as i32, false, EventId::NONE)
+        }
         Spell::Mend => {
             let h = w.p(target).household;
             w.hm(h).wealth += 6;
@@ -786,7 +887,75 @@ pub fn cast(w: &mut World, spell: Spell, target: PersonId, open: bool, slot: Opt
     ev.witnesses = witnesses;
     let id = w.commit(ev);
     after_deed(w, id);
+    if harmful(spell) {
+        harm(w, id, spell, target, &victims);
+    }
     Ok(id)
+}
+
+/// What a harmful working does, after the deed is in the log: ordinary
+/// events with the deed as their cause, so that graves, succession,
+/// orphans, help and lore all follow by the usual ways.
+fn harm(w: &mut World, deed: EventId, spell: Spell, target: PersonId, victims: &[PersonId]) {
+    let here = w.player.loc;
+    let day = w.day;
+    match spell {
+        Spell::Sicken => {
+            let mut rng = Rng::keyed(w.seed, target.0 as u64, day as i64, P::DEED_WITNESS + 7);
+            let length = 30 + rng.below(30) as i32;
+            let was_frail = w.p(target).health == Health::Frail;
+            let ev = w.ev(EventKind::FellIll, here).actor(target).a(3).sig(1).reason(Reason::Magic).cause(deed);
+            let onset = w.commit(ev);
+            w.pm(target).health = Health::Ill { since: day, severity: 3, cause: Reason::Illness, outcome: Outcome::RecoverFrail, outcome_day: day + length, onset, was_frail };
+            w.schedule(day + length, Scheduled::IllnessEnds(target));
+        }
+        Spell::Sever => {
+            if w.present(target) {
+                crate::life::die(w, target, DeathCause::Withered, Reason::Magic, [deed, EventId::NONE]);
+            }
+        }
+        Spell::Kindle => {
+            let h = w.p(target).household;
+            let head = w.h(h).head;
+            let loss = w.h(h).wealth * 8 / 10;
+            w.hm(h).wealth -= loss;
+            let ev = w.ev(EventKind::Fire, here).sig(3).actor(head).a(loss).b(h.0 as i32).reason(Reason::Magic).cause(deed);
+            let fire = w.commit(ev);
+            w.sm(here).fire_event = fire;
+            if w.present(head) {
+                if let Some(helper) = mind::pick_helper(w, head) {
+                    mind::help(w, helper, head, 0, fire);
+                }
+            }
+        }
+        Spell::Wither => {
+            if before_harvest(w, here) > 0 {
+                w.sm(here).weather = Weather::Blight;
+                let ev = w.ev(EventKind::Blight, here).sig(3).reason(Reason::Magic).cause(deed);
+                let id = w.commit(ev);
+                w.sm(here).weather_event = id;
+            } else {
+                let st = w.sm(here);
+                st.food /= 3;
+            }
+        }
+        Spell::Ruin => {
+            // the roofs come down on the houses of the dead; then the dead
+            let mut houses: Vec<HouseId> = victims.iter().map(|&v| w.p(v).household).collect();
+            houses.sort();
+            houses.dedup();
+            for h in houses {
+                let loss = w.h(h).wealth * 7 / 10;
+                w.hm(h).wealth -= loss;
+            }
+            for &v in victims {
+                if w.present(v) {
+                    crate::life::die(w, v, DeathCause::Calamity, Reason::Magic, [deed, EventId::NONE]);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn reschedule(w: &mut World, from: Day, to: Day, item: Scheduled) {
@@ -901,6 +1070,13 @@ fn after_deed(w: &mut World, id: EventId) {
             m.saw.remove(0);
         }
         m.saw.push(id);
+        if harmful(info.spell) {
+            // terror and hatred, aimed at the face they saw
+            m.regard = bump(m.regard, if close { -90 } else { -60 });
+            m.fear = bump_u(m.fear, 50 + tier * 10);
+            m.awe = bump_u(m.awe, 20);
+            continue;
+        }
         let thanks = if close { [8, 15, 45, 30][tier as usize] } else { [2, 4, 12, 25][tier as usize] };
         m.regard = bump(m.regard, thanks);
         m.awe = bump_u(m.awe, [3, 8, 30, 45][tier as usize]);
@@ -911,6 +1087,9 @@ fn after_deed(w: &mut World, id: EventId) {
         }
     }
     // the one it was done for, when they knew it (open, or awake to see it)
+    if harmful(info.spell) {
+        return;
+    }
     if info.open && ev.patient.is_some() && w.present(ev.patient) {
         let m = meet(w, ev.patient);
         m.regard = bump(m.regard, [10, 20, 60, 40][tier as usize]);
@@ -970,6 +1149,20 @@ fn attribution(w: &World, ev: &Event, info: &DeedInfo, adult_witnesses: i32) -> 
     let here = ev.place;
     let mut rng = Rng::keyed(w.seed, ev.id.0 as u64, day as i64, P::ATTRIBUTION);
     let who = |p: PersonId| Variant { op: VarOp::WhoSwap, n: 0, who: p };
+    if harmful(info.spell) {
+        // a harm nobody saw done: somebody's curse (the victim's enemy), the mountain's god, or fate
+        if matches!(info.spell, Spell::Sicken | Spell::Sever | Spell::Kindle) && ev.patient.is_some() {
+            if let Some((foe, _)) = mind::enemy_at_home(w, ev.patient) {
+                if rng.permille(550) {
+                    return who(foe);
+                }
+            }
+        }
+        return match info.spell {
+            Spell::Wither | Spell::Ruin if rng.permille(550) => who(SHRINE),
+            _ => who(HEAVEN),
+        };
+    }
     let talked = w.s(here).residents.iter().any(|&r| memo(w, r).map_or(false, |m| day - m.last <= 10 && m.named) && (ev.patient.is_none() || w.p(r).household == w.p(ev.patient).household));
     if talked && learned_trade(persona_trade(w, info.persona)) && rng.permille(650) {
         return who(crate::lore::UNKNOWN_TRAVELLER);
@@ -1103,6 +1296,20 @@ pub fn feast_name(w: &World, s: SettleId, f: &Feast) -> String {
         _ => "恵み",
     };
     let who = if told.op == VarOp::WhoSwap { told.who } else { PLAYER };
+    if harmful(info.spell) {
+        let what = match info.spell {
+            Spell::Ruin => "崩れ",
+            Spell::Wither => "立ち枯れ",
+            _ => "災い",
+        };
+        return match who {
+            PLAYER => format!("{}の{what}の弔い日", persona_name(w, info.persona)),
+            SHRINE => "山鎮めの日".to_string(),
+            HEAVEN => if info.spell == Spell::Ruin { "星落ちの弔い日".to_string() } else { format!("{what}の弔い日") },
+            p if p.ix() < w.persons.len() => format!("{}の祟りの弔い日", w.p(p).given),
+            _ => format!("{what}の弔い日"),
+        };
+    }
     match who {
         PLAYER => format!("{}の{what}の日", persona_name(w, info.persona)),
         SHRINE => match info.spell {
