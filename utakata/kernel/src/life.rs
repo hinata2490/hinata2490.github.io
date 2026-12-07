@@ -135,7 +135,7 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
     // an elf's year comes slower (`folk`): every hazard and turn per day scaled
     let folk = w.p(pid).folk;
     let pace = crate::folk::pace(folk, age);
-    let per = |rate: u64| rate * pace / 1000 / TICKS_PER_YEAR;
+    let per = |rate: u64| if pace == 1000 { rate / TICKS_PER_YEAR } else { rate * pace / (1000 * TICKS_PER_YEAR) };
 
     let p = w.p(pid);
     let st = w.s(p.home);

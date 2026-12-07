@@ -345,6 +345,14 @@ fn main() {
             eprintln!("100 years {:?}", t.elapsed());
             census(&w);
         }
+        "later" => {
+            let years: i32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(40);
+            w.step(years * 360);
+            census(&w);
+            for s in &w.settlements {
+                println!("{} spring {} fill {} harvest {} wound {}", n::sname(&w, s.id), s.spring, mana::fill(&w, s.id), mana::harvest_factor(&w, s.id), s.wound);
+            }
+        }
         _ => story(w),
     }
 }

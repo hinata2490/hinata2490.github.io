@@ -1205,7 +1205,16 @@ fn kin_news(w: &World, p: PersonId) -> Option<String> {
     // each says what is theirs to tell: the mother the family, the father the
     // shrine and the dead, the others their own lives and the village's practice
     match role {
-        0 => parts.extend(place.iter().take(2).cloned()),
+        0 => {
+            parts.extend(place.iter().take(2).cloned());
+            // (the dead are the father's to tell, when he is there to tell it)
+            if parts.is_empty() && !w.player.kin.iter().any(|k| k.0 == 1 && w.present(k.1)) {
+                parts.extend(gone.iter().take(1).cloned());
+            }
+            if parts.is_empty() {
+                parts.extend(taught.iter().take(1).cloned());
+            }
+        }
         1 => {
             if let Some(l) = power_line {
                 parts.push(l);
@@ -1215,7 +1224,7 @@ fn kin_news(w: &World, p: PersonId) -> Option<String> {
         2 | 3 => {
             parts.extend(own.iter().take(2).cloned());
             if parts.is_empty() {
-                parts.extend(gone.iter().take(1).cloned());
+                parts.extend(taught.iter().take(1).cloned());
             }
         }
         _ => {

@@ -749,6 +749,7 @@ impl Person {
         self.died.is_none() && self.left.is_none()
     }
     #[inline]
+    #[inline]
     pub fn age_on(&self, day: Day) -> i32 {
         // the stage of life: for an elf, not the years lived (`folk`)
         let y = (day - self.born).max(0) / 360;

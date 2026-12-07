@@ -30,6 +30,7 @@ pub fn folk_of_culture(culture: u8) -> u8 {
 }
 
 /// Stage of life from years lived.
+#[inline]
 pub fn stage(folk: u8, years: i32) -> i32 {
     if folk == ELF {
         if years < 40 {
@@ -60,6 +61,7 @@ pub fn stage_age(p: &Person, day: Day) -> i32 {
 }
 
 /// How fast the year's hazards and turns come per day (permille), by folk and stage.
+#[inline]
 pub fn pace(folk: u8, stage: i32) -> u64 {
     if folk == ELF {
         if stage < 16 {
