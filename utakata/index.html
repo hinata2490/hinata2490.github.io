@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ja" data-season="spring">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>うたかた</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@400;500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="datestrip" aria-label="今日の日付">
+    <span id="ds-year"></span>
+    <span id="ds-day"></span>
+    <span id="ds-season"></span>
+  </aside>
+
+  <main id="read">
+    <nav id="tabs" aria-label="見るもの">
+      <button type="button" data-view="today" id="tab-today">今日</button>
+      <button type="button" data-view="people" id="tab-people">人々</button>
+      <button type="button" data-view="chronicle" id="tab-chronicle">年代記</button>
+      <button type="button" data-view="graves" id="tab-graves">墓地</button>
+      <button type="button" data-view="land" id="tab-land">土地</button>
+      <button type="button" data-view="notebook" id="tab-notebook">覚え書き</button>
+      <button type="button" data-view="world" id="tab-world" class="quiet">のぞき窓</button>
+    </nav>
+    <div id="scroll">
+      <div id="notice"></div>
+      <div id="view"></div>
+    </div>
+  </main>
+
+  <aside id="side">
+    <div id="place">
+      <p id="place-realm"></p>
+      <h1 id="place-name"></h1>
+    </div>
+    <div id="mapwrap">
+      <svg id="map" viewBox="-90 -60 1180 1150" role="img" aria-label="地図"></svg>
+    </div>
+    <div id="dest"></div>
+    <section id="time" aria-label="時を過ごす">
+      <h2>ここで過ごす</h2>
+      <div class="row" id="time-buttons">
+        <button type="button" data-days="1" id="pass-1">一日</button>
+        <button type="button" data-days="7" id="pass-7">七日</button>
+        <button type="button" data-days="30" id="pass-30">ひと月</button>
+        <button type="button" data-days="90" id="pass-90">季節ひとつ</button>
+        <button type="button" data-days="360" id="pass-360">一年</button>
+        <button type="button" data-days="3600" id="pass-3600">十年</button>
+      </div>
+      <form id="pass-form" class="row">
+        <label for="pass-years">もっと長く</label>
+        <input id="pass-years" type="number" min="1" max="300" value="30" inputmode="numeric">
+        <span>年</span>
+        <button type="submit" id="pass-go">過ごす</button>
+      </form>
+      <p id="busy" aria-live="polite"></p>
+    </section>
+  </aside>
+</div>
+
+<div id="drawer-back" hidden></div>
+<aside id="drawer" hidden aria-label="人の記録">
+  <div id="drawer-bar">
+    <button type="button" id="drawer-prev" class="quiet">戻る</button>
+    <button type="button" id="drawer-close" class="quiet">閉じる</button>
+  </div>
+  <div id="drawer-body"></div>
+</aside>
+
+<div id="veil">
+  <div id="veil-card">
+    <p class="veil-kicker">灯暦四五一年、春</p>
+    <h1>うたかた</h1>
+    <div id="veil-body"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

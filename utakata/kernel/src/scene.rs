@@ -680,7 +680,34 @@ pub fn scene(w: &World, s: SettleId) -> Scene {
     let people = people_about(w, s, &window, &upcoming);
 
     let notable_count = today.len() + ongoing.len() + recent.len() + heard.len() + upcoming.len();
-    let year_line = format!("今年に入って、{kind}では{}人が生まれ、{}人が亡くなり、{}組が夫婦になった。", kanji(st.year_births), kanji(st.year_deaths), kanji(st.year_marriages));
+    let year_line = {
+        // Only what actually happened is listed; a year with nothing yet says so.
+        let mut parts: Vec<String> = Vec::new();
+        if st.year_births > 0 {
+            parts.push(format!("{}人が生まれ", kanji(st.year_births)));
+        }
+        if st.year_deaths > 0 {
+            parts.push(format!("{}人が亡くなり", kanji(st.year_deaths)));
+        }
+        if st.year_marriages > 0 {
+            parts.push(format!("{}組が夫婦になり", kanji(st.year_marriages)));
+        }
+        match parts.pop() {
+            None => format!("今年に入って、{kind}ではまだ、生まれた子も、弔いも、祝言もない。"),
+            Some(last) => {
+                // The final clause closes the sentence: 「…生まれ」→「…生まれた。」
+                let closed = if let Some(stem) = last.strip_suffix("生まれ") {
+                    format!("{stem}生まれた。")
+                } else if let Some(stem) = last.strip_suffix("亡くなり") {
+                    format!("{stem}亡くなった。")
+                } else {
+                    format!("{}夫婦になった。", last.trim_end_matches("夫婦になり"))
+                };
+                let lead = if parts.is_empty() { String::new() } else { format!("{}、", parts.join("、")) };
+                format!("今年に入って、{kind}では{lead}{closed}")
+            }
+        }
+    };
     Scene {
         day: now,
         date: n::date_text(now),
