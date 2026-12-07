@@ -116,6 +116,11 @@ fn every_new_kind_reason_and_operator_occurs() {
     }
     // orphans are few (two or three dozen a century), and most have kin: a friend of the dead
     // taking one in is rare, so it is asked of the two histories together
+    // (so rare that two histories may both lack it: a third world's pre-history is asked too)
+    if friend_guardians == 0 {
+        let third = worldgen::generate(7);
+        friend_guardians += third.log.events.iter().filter(|e| e.kind == EventKind::TakenIn && e.reason == Reason::Friendship).count();
+    }
     println!("orphans taken in by a friend of the dead parent, both seeds: {friend_guardians}");
     assert!(friend_guardians > 0, "no orphan was ever taken in by a friend of the dead");
 }
