@@ -71,21 +71,42 @@ body.weaving #figures, body.sheeted #figures, body.veiled #figures { display: no
   font-size: .76em; color: #e6dcc6; max-width: 15em; line-height: 1.6;
   max-height: 0; overflow: hidden; opacity: 0; transition: max-height .4s ease, opacity .4s ease;
 }
-.figure .mark {
-  order: 3; width: 7px; height: 7px; border-radius: 50%; margin-top: 4px;
-  background: rgba(246, 240, 226, .85);
-  box-shadow: 0 0 10px 3px rgba(246, 240, 226, .25);
+.figure .body {
+  order: 3; width: calc(var(--s, 22px) * .5); height: var(--s, 22px); overflow: visible; margin-top: 2px;
+  transform-origin: 50% 100%; animation: sway 5.5s ease-in-out var(--sway, 0s) infinite;
+  transition: transform .45s ease, filter .45s ease;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, .9));
 }
-.figure:hover .doing, .figure:focus-visible .doing { max-height: 6em; opacity: 1; }
+.figure .cloak { fill: #2a2630; stroke: rgba(246, 236, 210, .78); stroke-width: 1.1; stroke-linejoin: round; }
+.figure .head { fill: #3a3440; stroke: rgba(246, 236, 210, .85); stroke-width: 1.1; }
+.figure .staff { stroke: rgba(246, 236, 210, .7); stroke-width: 1; }
+.figure .glow { fill: rgba(255, 226, 170, .22); }
+@keyframes sway { 0%, 100% { transform: rotate(-1.2deg); } 50% { transform: rotate(1.2deg); } }
+.figure .who { transition: color .35s ease, transform .35s ease, opacity .35s ease; opacity: .86; }
+/* 指が近づくと、こちらに気づく：少し向き直り、名がはっきりする */
+.figure.aware .body { transform: translateY(-3px) scale(1.12); filter: drop-shadow(0 0 6px rgba(255, 226, 170, .55)); animation-play-state: paused; }
+.figure.aware .who { opacity: 1; color: #fff3d6; transform: translateY(-2px); }
+.figure.aware .cloak, .figure.aware .head { stroke: #ffe7b6; }
+/* 声をかけたそうにしている人 */
+.figure .calling {
+  order: -1; font-size: .82em; letter-spacing: .05em; color: #ffe1a6; margin-bottom: -2px;
+  animation: calling 2.4s ease-in-out infinite;
+}
+@keyframes calling { 0%, 100% { opacity: .55; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+.figure.near .cloak, .figure.near .head { stroke: #ffd58f; }
+.figure.near .glow { fill: rgba(255, 213, 143, .45); animation: glowb 2.6s ease-in-out infinite; }
+@keyframes glowb { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+.figure.near .body { animation: beckon 2.6s ease-in-out infinite; }
+@keyframes beckon { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-2px); } }
+.figure.calls .calling { color: #fff0c8; font-size: .95em; }
+.figure.calls .body { transform: scale(1.15); }
+.figure.envoy .cloak { fill: #2c2a3a; }
+.figure:hover .doing, .figure:focus-visible .doing, .figure.aware .doing { max-height: 6em; opacity: 1; }
 .figure:hover .who { color: var(--gold-hi); }
 .figure:focus-visible { outline: 1px solid rgba(216, 195, 147, .5); outline-offset: 2px; }
-.figure.near .who { color: #ffe7b6; font-size: 1em; }
-.figure.near .mark { background: #ffd58f; animation: breathe 2.6s ease-in-out infinite; }
-.figure.near .near-line { max-height: 3em; opacity: .9; }
-.figure.near:hover .near-line { display: none; }
 .figure.door { padding: 2px 8px; }
 .figure.door .who { font-size: .74em; color: rgba(255, 226, 178, .72); letter-spacing: .1em; }
-.figure.door:hover .who { color: #ffe2b2; }
+.figure.door:hover .who, .figure.door.aware .who { color: #ffe2b2; }
 @keyframes breathe { 0%, 100% { box-shadow: 0 0 8px 2px rgba(255, 213, 143, .35); } 50% { box-shadow: 0 0 18px 7px rgba(255, 213, 143, .55); } }
 
 /* ───────── 読むところ */
@@ -172,9 +193,42 @@ body.weaving #figures, body.sheeted #figures, body.veiled #figures { display: no
 
 #hands { flex: none; padding-top: 1em; position: relative; }
 #hands::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 1px; background: linear-gradient(90deg, rgba(216, 195, 147, .35), transparent 80%); }
-#sense { margin: .4em 0 .9em; font-size: .8em; line-height: 1.8; color: var(--ink-mute); letter-spacing: .06em; }
-#sense span { display: block; }
-#sense .self { color: #c9c0aa; }
+#sense { margin: .5em 0 .9em; font-size: .8em; line-height: 1.6; color: var(--ink-mute); letter-spacing: .06em; display: flex; flex-direction: column; gap: .35em; }
+/* 身の内（あなたの姿）と、土地（足もとの丘）。光の高さが、満ち具合 */
+.sense-row { display: flex; align-items: center; gap: .8em; }
+.sense-row .vessel { flex: none; height: 2.3em; overflow: visible; }
+.sense-row.self .vessel { width: 1.15em; }
+.sense-row.land .vessel { width: 2.3em; }
+.sense-row .edge { fill: none; stroke: rgba(236, 229, 214, .5); stroke-width: 1; stroke-linejoin: round; }
+.sense-row .fill { fill: rgba(255, 224, 160, .55); transition: transform 2.4s cubic-bezier(.3, .6, .3, 1); }
+.sense-row.land .fill { fill: rgba(170, 214, 170, .45); }
+.sense-row.self .words { color: #d6ccb4; }
+.sense-row.drawn .vessel { animation: drawn 4.2s ease; }
+.sense-row.drawn .words { animation: drawnw 4.2s ease; }
+@keyframes drawn { 0% { filter: none; transform: none; } 12% { filter: drop-shadow(0 0 9px rgba(255, 224, 160, 1)) brightness(1.8); transform: scale(1.15); } 40% { filter: drop-shadow(0 0 4px rgba(255, 224, 160, .6)) brightness(.7); transform: none; } 100% { filter: none; } }
+@keyframes drawnw { 0% { color: inherit; } 15% { color: #fff0c8; } 100% { color: inherit; } }
+
+/* 話のあとで、頭に浮かんだ術：次にすること */
+.thought-next {
+  display: block; text-align: left; background: none; cursor: pointer; width: 100%;
+  border: 0; border-left: 2px solid rgba(240, 217, 160, .7); padding: .35em 0 .4em 1em; margin: .3em 0 .6em;
+  color: #f6e2b0; transition: border-color .3s, background .3s;
+  background: linear-gradient(90deg, rgba(240, 217, 160, .09), transparent 70%);
+}
+.thought-next:hover { border-left-color: var(--gold-hi); background: linear-gradient(90deg, rgba(240, 217, 160, .16), transparent 75%); }
+.thought-next .thought-words { display: block; font-size: 1em; letter-spacing: .1em; line-height: 1.7; }
+.thought-next .thought-act { display: block; font-size: .8em; letter-spacing: .22em; color: var(--gold); margin-top: .15em; }
+.thought-next .thought-act::before { content: "——"; letter-spacing: -.1em; margin-right: .6em; color: var(--ink-mute); }
+.thought-next:hover .thought-act { color: var(--gold-hi); }
+.thought-next.passage-thought { animation: thoughtin 1.8s ease; }
+@keyframes thoughtin { from { border-left-color: transparent; background-position: -300px 0; } }
+.thought-next.in-hands { margin: 0 0 .7em; padding: .2em 0 .25em .8em; }
+.thought-next.in-hands .thought-words { font-size: .86em; }
+.thought-next.in-hands .thought-act { font-size: .74em; }
+/* 話しているあいだ、手は控える（答えるのが先） */
+body.talking #verbs, body.talking .thought-next.in-hands { opacity: .38; transition: opacity .5s; }
+body.talking #verbs:hover { opacity: .9; }
+.choice.pass-by { color: var(--ink-soft); font-size: .9em; margin-top: .3em; }
 #verbs .main, #verbs .minor { display: flex; flex-wrap: wrap; gap: .2em 1.6em; }
 #verbs button {
   background: none; border: 0; padding: .25em 0; cursor: pointer; letter-spacing: .14em;
@@ -228,6 +282,20 @@ body.weaving #figures, body.sheeted #figures, body.veiled #figures { display: no
 }
 .tok:hover, .tok:focus-visible { color: var(--gold-hi); border-bottom-color: var(--gold); text-shadow: 0 0 18px rgba(255, 220, 160, .35); outline: none; }
 .tok.empty { color: #e6c27e; border-bottom: 1px dashed rgba(230, 194, 126, .7); }
+/* 語は、ほかの語と入れ替えられる：下に、選べる数だけの小さな点 */
+.tok { position: relative; display: inline-block; line-height: 1.25; padding-bottom: .1em; }
+.tok .pips {
+  position: absolute; left: 50%; bottom: -.62em; transform: translateX(-50%);
+  display: flex; gap: 3px; pointer-events: none; opacity: .55; transition: opacity .3s;
+  font-size: 15px;
+}
+.tok .pips i { display: block; width: 3px; height: 3px; border-radius: 50%; background: rgba(236, 229, 214, .45); }
+.tok .pips i.on { background: var(--gold-hi); box-shadow: 0 0 4px rgba(255, 220, 160, .7); }
+.tok:hover .pips, .tok:focus-visible .pips, .tok.shimmer .pips { opacity: 1; }
+.tok.shimmer { color: var(--gold-hi); text-shadow: 0 0 16px rgba(255, 220, 160, .4); }
+.line-b .tok .pips { bottom: -.3em; font-size: 15px; }
+.line-b .tok .pips i { width: 4px; height: 4px; }
+.line-c, .line-a, .line-d, .line-e { margin-top: .5em !important; }
 .line-b .tok { border-bottom-width: 1px; }
 #origin { max-width: 32em; margin-top: .9em; }
 #origin p { margin: 0; font-size: .8em; line-height: 1.95; color: var(--ink-mute); letter-spacing: .04em; }
@@ -261,6 +329,8 @@ body.weaving #figures, body.sheeted #figures, body.veiled #figures { display: no
 .folk-keeper { display: block; font-size: .86em; }
 .foot-links { margin-top: 1.4em !important; }
 
+#spines { opacity: .3; transition: opacity .4s ease; }
+#spines:hover, #spines:focus-within { opacity: 1; }
 #spines {
   position: absolute; top: 0; bottom: 0; right: 0; width: clamp(200px, 17vw, 260px);
   padding: clamp(70px, 10vh, 110px) clamp(18px, 2vw, 34px) 24px 8px;
@@ -320,6 +390,7 @@ body.weaving #figures, body.sheeted #figures, body.veiled #figures { display: no
   background: none; border: 0; cursor: pointer; padding: .42em 0; font-size: 1.02em; letter-spacing: .1em;
   color: #eadfc6; transition: color .25s, transform .25s;
 }
+.stay.hour { color: #f1e8d4; }
 .stay::before { content: "——"; color: var(--ink-mute); margin-right: .6em; letter-spacing: -.1em; }
 .stay:hover { color: var(--gold-hi); transform: translateX(4px); }
 .dwell { margin: .4em 0; display: flex; gap: 1.1em; align-items: baseline; color: var(--ink-soft); letter-spacing: .06em; }
@@ -455,3 +526,6 @@ body.weaving #figures, body.sheeted #figures, body.veiled #figures { display: no
 .passage .craft-knows { flex-basis: 100%; padding-left: 1.2em; color: var(--ink-soft); font-size: .86em; letter-spacing: .06em; }
 .figure.envoy .who { color: #f3d9a2; letter-spacing: .14em; }
 .figure.envoy .mark { background: #e9c27a; }
+
+/* 話しているあいだは、答えるための場所を空ける */
+body.talking #verbs .minor, body.talking #sense, body.talking #hands .thought-next { display: none; }

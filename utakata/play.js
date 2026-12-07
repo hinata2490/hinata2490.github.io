@@ -1194,10 +1194,43 @@ function renderWhere() {
   $('#realm').textContent = realmOf(sp);
   $('#place').textContent = G.scene.name;
   $('#when').textContent = `${G.sum.date}　${SLOT_WORD[G.scene.slot] || ''}`;
-  $('#sense').replaceChildren(
-    h('span', { class: 'self', text: G.scene.self || G.magic.mana.self_words }),
-    h('span', { class: 'land', text: G.scene.land || G.magic.mana.land_words }),
-  );
+  renderSense();
+}
+
+/** 身の内と土地の気：言葉はカーネルのまま。横に、あなたの姿と土地の姿を描き、満ち具合を光の高さで見せる。 */
+const SENSE_SHAPE = {
+  self: 'M10 11.5 C6.2 12.4 5.2 19 4.4 39 L15.6 39 C14.8 19 13.8 12.4 10 11.5 Z M10 2.7 A3.9 3.9 0 1 1 9.99 2.7 Z',
+  land: 'M0 39 C4 30 7 24 11 22 C14 20.5 16 24 19 27 C23 23 27 21 31 24 C34 27 37 33 40 39 Z',
+};
+function senseRow(kind, words, level) {
+  const box = kind === 'self' ? '0 0 20 40' : '0 0 40 40';
+  const id = 'sense-clip-' + kind;
+  const lv = Math.max(0, Math.min(1, level));
+  let row = $('#sense .' + kind);
+  if (!row) {
+    row = h('div', { class: 'sense-row ' + kind },
+      s('svg', { class: 'vessel', viewBox: box, 'aria-hidden': 'true' },
+        s('defs', null, s('clipPath', { id }, s('path', { d: SENSE_SHAPE[kind] }))),
+        s('g', { 'clip-path': `url(#${id})` }, s('rect', { class: 'fill', x: 0, y: 0, width: 40, height: 40 })),
+        s('path', { class: 'edge', d: SENSE_SHAPE[kind] })),
+      h('span', { class: 'words' }));
+    $('#sense').append(row);
+  }
+  const prev = Number(row.dataset.level || lv);
+  row.dataset.level = String(lv);
+  row.querySelector('.fill').style.transform = `translateY(${((1 - lv) * 40).toFixed(2)}px)`;
+  row.querySelector('.words').textContent = words;
+  if (lv < prev) flashSense(kind);
+}
+function flashSense(kind) {
+  const row = $('#sense .' + kind);
+  if (!row) return;
+  row.classList.remove('drawn'); void row.offsetWidth; row.classList.add('drawn');
+}
+function renderSense() {
+  const m = (G.magic && G.magic.mana) || {};
+  senseRow('self', G.scene.self || m.self_words || '', m.max ? m.self / m.max : 1);
+  senseRow('land', G.scene.land || m.land_words || '', m.land_base ? m.land / m.land_base : 1);
 }
 
 /** カーネルの scene を、数行の地の文にする。 */
@@ -1287,6 +1320,7 @@ function envoys() {
 }
 
 function renderFigures() {
+  document.body.classList.toggle('talking', !!G.talking);
   const box = $('#figures');
   const quiet = Stage.want && (Stage.want.shot === 'graveyard' || Stage.want.shot === 'shrine');
   if (quiet || G.talking || !G.scene || document.body.classList.contains('veiled')) { box.replaceChildren(); G.figKey = null; return; }
@@ -1332,43 +1366,91 @@ function renderFigures() {
   if (key === G.figKey) return;
   G.figKey = key;
   box.replaceChildren();
+  const firstCaller = ((G.scene.approach || [])[0] || {}).person;
   place.forEach(({ p, x, y, kind }, i) => {
     const near = !!p.approach;
     const door = kind === 'door';
     const go = p.court ? () => meetCourt(p.court, p.label) : () => talkTo(p.id);
+    // 奥にいる人ほど小さく
+    const size = Math.round(Math.max(15, Math.min(34, 15 + (y - 0.58) * 72)));
     box.append(h('button', {
       type: 'button', class: 'figure' + (near ? ' near' : '') + (door ? ' door' : '') + (p.court ? ' envoy' : ''),
-      style: `left:${(x * 100).toFixed(1)}%;top:${(y * 100).toFixed(1)}%;--d:${(i * 0.18).toFixed(2)}s`,
+      'data-id': p.id === undefined ? '' : String(p.id),
+      style: `left:${(x * 100).toFixed(1)}%;top:${(y * 100).toFixed(1)}%;--d:${(i * 0.18).toFixed(2)}s;--s:${size}px;--sway:${(((i * 7) % 5) * 0.37).toFixed(2)}s`,
       'aria-label': door ? `${p.label}の家の戸を叩く` : `${p.label}に話しかける`,
       onclick: go,
     },
-    door ? null : h('span', { class: 'mark' }),
+    door ? null : personShape(p.court ? 'envoy' : 'folk'),
+    near && !door && p.id === firstCaller ? h('span', { class: 'calling', 'aria-hidden': 'true', text: '「……」' }) : null,
     h('span', { class: 'who', text: p.label }),
     door ? h('span', { class: 'doing', text: p.at === 'bed' ? '床に就いている' : '戸を叩く' }) : p.line ? h('span', { class: 'doing', text: p.line }) : null));
   });
+  watchPointer();
+}
+
+/** 人の姿：頭と、外套の裾。小さく描く（灯りの縁取りで、暗がりでも見える）。 */
+function personShape(kind) {
+  const body = kind === 'envoy'
+    ? 'M10 11.5 C6 12.5 5 19 3.6 39 L16.4 39 C15 19 14 12.5 10 11.5 Z'
+    : 'M10 11.5 C6.2 12.4 5.2 19 4.4 39 L15.6 39 C14.8 19 13.8 12.4 10 11.5 Z';
+  return s('svg', { class: 'body', viewBox: '0 0 20 40', 'aria-hidden': 'true' },
+    s('ellipse', { class: 'glow', cx: 10, cy: 38.5, rx: 9, ry: 1.6 }),
+    s('path', { class: 'cloak', d: body }),
+    kind === 'envoy' ? s('path', { class: 'staff', d: 'M17.5 6 L17.5 39' }) : null,
+    s('circle', { class: 'head', cx: 10, cy: 6.6, r: 3.9 }));
+}
+
+/** 指が近づくと、その人がこちらに気づく。 */
+let pointerBound = false;
+function watchPointer() {
+  if (pointerBound) return;
+  pointerBound = true;
+  let raf = 0, px = -1e4, py = -1e4;
+  const look = () => {
+    raf = 0;
+    for (const f of document.querySelectorAll('#figures .figure')) {
+      const r = f.getBoundingClientRect();
+      const d = Math.hypot(px - (r.left + r.width / 2), py - (r.top + r.height * 0.6));
+      f.classList.toggle('aware', d < 150);
+    }
+  };
+  document.addEventListener('pointermove', (e) => { px = e.clientX; py = e.clientY; if (!raf) raf = requestAnimationFrame(look); }, { passive: true });
 }
 
 // ── 手（すること）
+/** 話のあとで頭に浮かんだ術：その形のまま、編みにかかれる。 */
+function thoughtEl(cls) {
+  const t = G.thought;
+  if (!t) return null;
+  return h('button', {
+    type: 'button', class: 'thought-next ' + (cls || ''), 'data-verb': 'thought',
+    onclick: guard(() => openLoom({ working: t.working, target: t.target, origin: t.origin, first: true })),
+  },
+  cls === 'in-hands' ? null : h('span', { class: 'thought-words', text: `「${t.words}」` }),
+  h('span', { class: 'thought-act', text: cls === 'in-hands' ? '頭に浮かんだ形で、術を編む' : 'この形で、術を編んでみる' }));
+}
 function renderVerbs() {
   const v = $('#verbs');
   const sc = G.scene;
+  if (G.thought && G.thought.place !== here()) G.thought = null;
+  const kind = KIND_WORD[(spot(here()) || {}).kind] || '村';
   const main = [
-    ['loom', '術を編む', () => openLoom()],
+    ['loom', '術を編む', () => G.thought ? openLoom({ working: G.thought.working, target: G.thought.target, origin: G.thought.origin }) : openLoom()],
     ['time', '時を過ごす', () => openTime()],
-    ['road', '旅に出る', () => openMap()],
+    ['road', `${kind}を発つ`, () => openMap()],
   ];
   const minor = [
-    ['look', 'あたりを見る', () => { setShot('street'); lookAround(); }],
-    ['hour', PASS_WORD[sc.slot_key || sc.slot] || '時を待つ', () => passHour()],
+    ['look', 'あたりを見てまわる', () => { setShot('street'); lookAround(); }],
     (sc.attempts || []).some((a) => a.trail) ? ['trace', '跡をたどる', () => followTrail()] : null,
     ['graves', '墓地を歩く', () => walkGraves()],
-    sc.shrine ? ['pray', '祠へ', () => openPray()] : null,
-    ['notes', '覚え書き', () => openNotebook()],
+    sc.shrine ? ['pray', '祠へ行く', () => openPray()] : null,
+    ['notes', '覚え書きをめくる', () => openNotebook()],
   ].filter(Boolean);
-  v.replaceChildren(
+  v.replaceChildren(...[
+    thoughtEl('in-hands'),
     h('div', { class: 'main' }, main.map(([k, t, f]) => h('button', { type: 'button', 'data-verb': k, onclick: guard(f), text: t }))),
     h('div', { class: 'minor' }, minor.map(([k, t, f]) => h('button', { type: 'button', 'data-verb': k, onclick: guard(f), text: t }))),
-  );
+  ].filter(Boolean));
 }
 function guard(f) {
   return async (e) => {
@@ -1400,7 +1482,7 @@ function leaveTalk() {
 }
 
 /** 時が移る：カーネルの pass（朝→昼→夕暮れ→夜→翌朝）。幕は下ろさず、絵の中で移ろう。 */
-const PASS_WORD = { morning: '昼まで過ごす', midday: '日が傾くまで過ごす', evening: '夜を待つ', night: '夜を明かす' };
+const PASS_WORD = { morning: '昼になるまで', midday: '日が傾くまで', evening: '夜が更けるまで', night: '夜が明けるまで' };
 async function passHour() {
   leaveTalk();
   G.busy = true;
@@ -1464,7 +1546,7 @@ async function followTrail() {
 
 // ════════════════════════════════════════════════════════════════════ 話す
 
-async function talkTo(id) {
+async function talkTo(id, opts) {
   if (G.busy) return;
   G.busy = true;
   try {
@@ -1479,7 +1561,7 @@ async function talkTo(id) {
       G.busy = false;
       return;
     }
-    G.talking = { id, scene: said.scene, label: labelFor(id, said.speaker.name), lastChoice: null, head };
+    G.talking = { id, scene: said.scene, label: labelFor(id, said.speaker.name), lastChoice: null, head, calledOut: !!(opts && opts.calledOut) };
     renderFigures();
     showPicture();
     renderSaid(said, null);
@@ -1545,10 +1627,28 @@ function renderSaid(said, chosen) {
         }),
       }, h('span', { class: 'dash', text: '——' }), c.text));
     }
+    // 答えるかどうかは、あなたが決める：呼びとめられても、通り過ぎてよい
+    if (!chosen) {
+      const word = G.talking.calledOut ? '会釈だけして、通り過ぎる' : '話を切り上げる';
+      box.append(h('button', {
+        type: 'button', class: 'choice pass-by', 'data-key': 'pass_by',
+        onclick: guard(() => walkPast(box, word)),
+      }, h('span', { class: 'dash', text: '——' }), word));
+    }
     kids.push(box);
   }
   passage(kids, 'talk');
   if (said.ended) endTalk(said);
+}
+
+/** 呼びとめられて、答えずに通り過ぎる。カーネルには何も頼まない（言葉を交わしていないので）。 */
+function walkPast(box, word) {
+  box.classList.add('spent');
+  passage([h('p', { class: 'you' }, h('span', { class: 'you-tag', text: 'あなた' }), word + '。')], 'talk');
+  G.talking = false;
+  document.body.classList.remove('talking');
+  $('#stage').classList.remove('focus');
+  renderAll();
 }
 
 async function endTalk(said) {
@@ -1556,10 +1656,9 @@ async function endTalk(said) {
   const after = [];
   if (said.offer) {
     const target = said.offer_target && said.offer_target.person != null ? said.offer_target.person : null;
-    after.push(h('p', { class: 'offer' }, h('span', { class: 'working-words', text: `「${said.offer.words}」` })));
-    after.push(h('div', { class: 'choices' }, h('button', {
-      type: 'button', class: 'choice gold', onclick: guard(() => openLoom({ working: said.offer, target, origin: conv ? `${conv.label}との話から` : '' })),
-    }, h('span', { class: 'dash', text: '——' }), 'その術を編んでみる')));
+    // 魔法使いの頭に浮かんだ術の形。これが次にすることになる（手もとに残る）
+    G.thought = { working: said.offer, target, origin: conv ? `${conv.label}との話から` : '', words: said.offer.words, place: here() };
+    after.push(thoughtEl('passage-thought'));
   }
   if (said.watch) {
     const folk = ((G.magic && G.magic.folk_here) || []).find((f) => f.key === said.watch);
@@ -1580,9 +1679,15 @@ async function letThemCome() {
   const key = `${here()}:${G.sum.player.arrived}:${ap.person}`;
   if (G.autoTalked[key]) return;
   G.autoTalked[key] = true;
-  await sleep(1400);
-  if (G.busy || G.talking || !$('#loom').hidden || !$('#sheet').hidden || document.body.classList.contains('veiled')) return;
-  await talkTo(ap.person);
+  const blocked = () => G.busy || G.talking || !$('#loom').hidden || !$('#sheet').hidden || document.body.classList.contains('veiled');
+  // まず、その人がこちらに気づいて、呼びかけようとする（絵の中で）
+  await sleep(1600);
+  if (blocked()) return;
+  const fig = document.querySelector(`#figures .figure.near[data-id="${ap.person}"]`);
+  if (fig) fig.classList.add('calls');
+  await sleep(1500);
+  if (blocked()) return;
+  await talkTo(ap.person, { calledOut: true });
 }
 
 // ════════════════════════════════════════════════════════════════════ 術を編む
@@ -1631,6 +1736,7 @@ function openLoom(preset) {
   renderLoom();
   foresee();
   startSigil();
+  if (!G.loomSeen) { G.loomSeen = true; shimmerTokens(); }
 }
 function setShotQuiet() { G.arriving = false; if (G.shot === 'approach') { G.shot = 'street'; showPicture(); } }
 
@@ -1658,8 +1764,42 @@ function targetCandidates() {
   return Array.from(out.values()).slice(0, 18);
 }
 
+/** 術の言葉の一つ。下の小さな点は、ほかに入りうる語の数と、いまの位置（ほかの語と入れ替えられることが、見て分かるように）。 */
 function tokenEl(kind, text, opts) {
-  return h('button', { type: 'button', class: 'tok tok-' + kind + (opts && opts.empty ? ' empty' : ''), 'data-tok': kind, onclick: (e) => openFan(kind, e.currentTarget) }, text);
+  let pips = null;
+  try {
+    const o = optionsFor(kind).opts;
+    if (o.length > 1) {
+      const n = Math.min(o.length, 9);
+      const at = Math.max(0, o.findIndex((x) => x.cur));
+      pips = h('span', { class: 'pips', 'aria-hidden': 'true' }, Array.from({ length: n }, (_, i) => h('i', { class: i === Math.min(at, n - 1) ? 'on' : null })));
+    }
+  } catch (e) { /* 語の一覧が出せなければ、点は描かない */ }
+  return h('button', {
+    type: 'button', class: 'tok tok-' + kind + (opts && opts.empty ? ' empty' : ''), 'data-tok': kind,
+    title: 'ほかの言葉に替える', onclick: (e) => openFan(kind, e.currentTarget),
+  }, h('span', { class: 'tok-text', text }), pips);
+}
+
+/** はじめて術を編むとき：言葉の一つ一つが、ほかの言葉にゆらいでから元に戻る。 */
+async function shimmerTokens() {
+  const toks = Array.from(document.querySelectorAll('#stanza .tok'));
+  for (const [i, t] of toks.entries()) {
+    const kind = t.dataset.tok;
+    let o;
+    try { o = optionsFor(kind).opts; } catch (e) { continue; }
+    if (o.length < 2) continue;
+    const label = t.querySelector('.tok-text');
+    const orig = label.textContent;
+    const others = o.filter((x) => !x.cur).slice(0, 2).map((x) => x.text);
+    setTimeout(async () => {
+      t.classList.add('shimmer');
+      for (const word of others) { if (!t.isConnected) return; label.textContent = word; await sleep(260); }
+      if (t.isConnected) label.textContent = orig;
+      await sleep(400);
+      t.classList.remove('shimmer');
+    }, 700 + i * 260);
+  }
 }
 function nameOf(list, key) { const x = (list || []).find((i) => i.key === key); return x ? x.name : key; }
 
@@ -1720,11 +1860,11 @@ function renderLoomFoot() {
   ].filter(Boolean));
 }
 
-function openFan(kind, anchor) {
-  const fan = $('#fan');
+/** 一つの語に、ほかに何が入りうるか。 */
+function optionsFor(kind) {
   const M = G.magic;
   const w = L.working;
-  let opts = [], cur = null, pick = null;
+  let opts = [], pick = null;
   const list = (arr, key) => arr.map((x) => ({ key: x.key, text: x.name, cur: x.key === key }));
   switch (kind) {
     case 'slot': opts = ['morning', 'midday', 'evening', 'night'].map((k) => ({ key: k, text: SLOT_WORD[k], cur: k === L.slot })); pick = (k) => { L.slot = k; }; break;
@@ -1744,7 +1884,12 @@ function openFan(kind, anchor) {
         pick = (k) => { L.props[pk] = k; };
       }
   }
-  void cur;
+  return { opts, pick };
+}
+
+function openFan(kind, anchor) {
+  const fan = $('#fan');
+  const { opts, pick } = optionsFor(kind);
   fan.replaceChildren(...opts.map((o) => h('button', {
     type: 'button', class: 'fan-opt' + (o.cur ? ' cur' : ''),
     onclick: () => { pick(o.key); fan.hidden = true; renderLoom(); foresee(); },
@@ -1817,6 +1962,7 @@ async function release() {
   let r;
   try { r = await act(req); } catch (e) { G.busy = false; fail(e); return; }
   G.deeds.push(r.event);
+  G.thought = null;
   writeSave();
   spell(req.working.quantity, r.outcome, req.working.scope);
   await sleep(1400);
@@ -1832,12 +1978,13 @@ async function release() {
   if (told && told !== r.seen) kids.push(para(told));
   const wit = r.witnesses || [];
   kids.push(para(wit.length ? `見ていたのは、${wit.slice(0, 4).map((p) => labelFor(p.id, p.name)).join('、')}${wit.length > 4 ? `、ほか${kan(wit.length - 4)}人` : ''}。` : '誰も見ていなかった。', 'quiet'));
-  kids.push(para(r.mana.self_words, 'sense-line'));
   G.lastAside = r.chronicle_omniscient || null;
   if (G.dev) kids.push(h('pre', { class: 'devline', text: `outcome ${r.outcome} drawn ${r.drawn} land ${r.land_drawn} self ${r.mana.self} land ${r.mana.land}${r.chronicle_omniscient ? ' · aside: ' + r.chronicle_omniscient : ''}` }));
   kids.push(h('p', { class: 'note-link' }, h('button', { type: 'button', class: 'link', onclick: () => openNotebook(), text: '覚え書きに、一行増えた。' })));
   passage(kids, 'cast');
   renderAll();
+  if (r.drawn > 0) flashSense('self');
+  if (r.land_drawn > 0) flashSense('land');
   G.busy = false;
 }
 
@@ -1964,10 +2111,14 @@ const DWELL = [
 
 function openTime() {
   setShotQuiet();
+  const sc = G.scene;
+  const hour = PASS_WORD[sc.slot_key || sc.slot];
   openSheet('time',
     h('h2', { text: '時を過ごす' }),
     h('p', { class: 'sub', text: `${G.scene.name}で。` }),
-    h('div', { class: 'stays' }, STAYS.map(([d, t]) => h('button', { type: 'button', class: 'stay', 'data-days': d, onclick: guard(() => passTime({ cmd: 'wait', days: d })) }, t))),
+    h('div', { class: 'stays ladder' },
+      hour ? h('button', { type: 'button', class: 'stay hour', 'data-verb': 'hour', onclick: guard(() => { closeSheet(); return passHour(); }) }, `${hour}、ここにいる`) : null,
+      STAYS.map(([d, t]) => h('button', { type: 'button', class: 'stay', 'data-days': d, onclick: guard(() => passTime({ cmd: 'wait', days: d })) }, t))),
     h('h3', { text: '腰を落ち着ける' }),
     h('div', { class: 'dwells' }, DWELL.map(([k, t]) => h('p', { class: 'dwell' },
       h('span', { text: t }),
