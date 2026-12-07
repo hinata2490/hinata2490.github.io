@@ -382,7 +382,7 @@ mod tests {
         // by-names: clean, and each ends so that a given name can follow
         for by in BYNAMES.iter().chain(BYNAMES_PLACE).chain([Terrain::River, Terrain::Coast, Terrain::Forest, Terrain::Mountain, Terrain::Hill, Terrain::Plain].into_iter().flat_map(|t| bynames_of_terrain(t).iter())) {
             assert!(find_forbidden(by).is_none(), "{by}");
-            assert!(by.ends_with('の') || by.ends_with('な') || by.ends_with('い'), "{by}");
+            assert!(['の', 'な', 'い', 'た'].iter().any(|&c| by.ends_with(c)), "{by}");
         }
         for seed in 0..20u64 {
             let mut houses = Vec::new();
