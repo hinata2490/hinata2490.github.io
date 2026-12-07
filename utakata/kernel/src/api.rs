@@ -89,7 +89,7 @@ impl Session {
             "ping" => return json!({ "ok": true, "kernel": "utakata", "api": API_VERSION }),
             "new" => self.cmd_new(req),
             "load" => self.cmd_load(req),
-            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" | "persona" | "grimoire" | "magic" | "compose" | "cast" | "study" | "analyse" | "notebook" | "save_working" | "talk" | "say" | "pray" | "accept" | "dwell" | "mages" => match self.world.as_mut() {
+            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" | "persona" | "grimoire" | "magic" | "compose" | "cast" | "study" | "analyse" | "notebook" | "save_working" | "talk" | "say" | "pray" | "accept" | "dwell" | "mages" | "court" | "trace" => match self.world.as_mut() {
                 None => Err("no world yet: send {\"cmd\":\"new\",\"seed\":1} first".to_string()),
                 Some(w) => match cmd {
                     "step" => cmd_step(w, req),
@@ -124,6 +124,8 @@ impl Session {
                     "accept" => cmd_accept(w, req),
                     "dwell" => cmd_dwell(w, req),
                     "mages" => cmd_mages(w, req),
+                    "court" => cmd_court(w, req),
+                    "trace" => cmd_trace(w),
                     _ => cmd_graveyard(w, req),
                 },
             },
@@ -402,7 +404,7 @@ fn player_json(w: &World) -> Value {
         "born_in": if w.player.born_in.is_some() { json!({ "id": w.player.born_in.0, "name": n::sname(w, w.player.born_in) }) } else { Value::Null },
         "kin": kin,
         "dwelling": crate::dwell::ROLES.get(w.player.dwelling as usize).map_or("none", |r| r.0),
-        "courts": w.player.pursuits.iter().map(|p| json!({ "realm": p.realm.0, "realm_name": w.realms[p.realm.ix()].name, "stage": crate::gift::PURSUIT[p.stage.min(5) as usize] })).collect::<Vec<_>>(),
+        "courts": w.player.pursuits.iter().map(|p| json!({ "realm": p.realm.0, "realm_name": w.realms[p.realm.ix()].name, "stage": crate::gift::PURSUIT[(p.stage as usize).min(crate::gift::PURSUIT.len() - 1)], "status": crate::court::STATUS[(p.status as usize).min(crate::court::STATUS.len() - 1)], "awaiting": crate::court::AWAIT[(p.awaiting as usize).min(4)] })).collect::<Vec<_>>(),
     })
 }
 
@@ -1378,6 +1380,42 @@ fn cmd_accept(w: &mut World, req: &Value) -> Result<Value, String> {
     let i = need_int(req, "index")? as usize;
     crate::powers::accept(w, i)?;
     Ok(json!({ "index": i, "held": w.player.dispensations.iter().filter(|d| d.state == 1).count() }))
+}
+
+fn court_view(w: &World) -> Vec<Value> {
+    (0..w.player.pursuits.len()).map(|i| {
+        let pu = &w.player.pursuits[i];
+        json!({
+            "realm": pu.realm.0,
+            "name": w.realms[pu.realm.ix()].name,
+            "status": crate::court::STATUS[(pu.status as usize).min(crate::court::STATUS.len() - 1)],
+            "awaiting": crate::court::AWAIT[(pu.awaiting as usize).min(crate::court::AWAIT.len() - 1)],
+            "lines": crate::court::view_lines(w, i),
+            "answers": crate::court::answers_open(w, i),
+        })
+    }).collect()
+}
+
+/// The courts that know of you: what you know of where you stand, and the answers you can give now.
+/// With `realm` and `answer`, gives that answer.
+fn cmd_court(w: &mut World, req: &Value) -> Result<Value, String> {
+    let said = match req.get("answer").and_then(Value::as_str) {
+        Some(key) => {
+            let r = need_int(req, "realm")?;
+            if r < 0 || r as usize >= w.realms.len() {
+                return Err("realm: no such realm".into());
+            }
+            crate::court::answer(w, RealmId(r as u8), key)?
+        }
+        None => Vec::new(),
+    };
+    Ok(json!({ "date": n::date_text(w.day), "said": said, "courts": court_view(w) }))
+}
+
+/// Follows the trail of an attempt on your life one step from where you stand.
+fn cmd_trace(w: &mut World) -> Result<Value, String> {
+    let t = crate::court::trace(w)?;
+    Ok(json!({ "date": n::date_text(w.day), "lines": t.lines, "named": t.named.is_some().then(|| n::full_name(w, t.named)), "step": t.step, "done": t.done }))
 }
 
 fn cmd_dwell(w: &mut World, req: &Value) -> Result<Value, String> {

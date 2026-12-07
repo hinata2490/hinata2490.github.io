@@ -1339,6 +1339,9 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
         }
         Deed | Recognized | Remembrance | Promised | SpellTaught | Suspected | Confided | Credit | Sojourn | Attempt | Experiment | Matter | Pact => mage_event(w, ev, &at),
         Working | Learned | Lost | Pupil | LandThin | SpringHurt | Noticed | Court | Prayer | Festival | Offer | Dwelt => crate::gift::event_text(w, ev, &at),
+        Intrigue => crate::court::intrigue_text(w, ev, &at),
+        Elven => crate::elves::elven_text(w, ev, &at),
+        Mislaid => crate::gift::mislaid_text(w, ev, &at),
     }
 }
 

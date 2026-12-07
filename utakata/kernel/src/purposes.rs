@@ -98,3 +98,13 @@ pub const ELF: u32 = 119; // person / house, 0: the elves' settlement, the playe
 pub const DWELL: u32 = 120; // day: what a long stay brings
 pub const PAST: u32 = 121; // 0, 0: where the traveller passed through before play
 pub const COURT_DRAW: u32 = 122; // realm, year: a court's yearly draw on dense land
+
+// the world premises, second pass
+pub const COURT_MOVE: u32 = 123; // realm, day: what a court decides about the traveller
+pub const CONFIDE: u32 = 124; // peer, day: whom someone tells of what they read
+pub const AGENT: u32 = 125; // instigator, day: whom a plot reaches for, and how it goes
+pub const CRAFT_WORK: u32 = 126; // settlement x working, day: the small workings of a place's year
+pub const ELF_DAY: u32 = 127; // elf, day: the elves' own life
+pub const ELF_WORK: u32 = 128; // elf, 0: an elf's long work
+pub const MISLAID: u32 = 129; // household, day: something cannot be found
+pub const LAND_CLAIM: u32 = 130; // settlement, year: who reaches for dense land

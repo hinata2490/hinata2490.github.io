@@ -880,15 +880,7 @@ fn slot(w: &World, key: &str, c: &Cast) -> Option<String> {
             let (_, passive) = n::deed_phrase(w, deed?)?;
             passive
         }
-        "told_to" => {
-            let realm = w.s(here).realm;
-            let role = crate::gift::gift(w, p).map_or(0, |g| g.role);
-            if w.player.pursuits.iter().any(|q| q.realm == realm) {
-                if role == crate::gift::R_COURT { "宮廷には、わし自身が話した。黙っておける話じゃない".to_string() } else { "組合には話した。話さないわけにはいかなかった。……組合は、宮廷に上げるだろう".to_string() }
-            } else {
-                "まだ誰にも。……誰に話したらいいのか、分からん".to_string()
-            }
-        }
+        "told_to" => crate::court::told_line(w, p),
         "kin_open" => kin_open(w, p)?,
         "kin_news" => kin_news(w, p)?,
         "kin_home" => kin_home(w, p)?,

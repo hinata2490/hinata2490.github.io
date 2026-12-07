@@ -526,8 +526,8 @@ pub fn daily(w: &mut World) {
     if day_of_year(day) == 100 {
         court_draws(w);
     }
-    if !w.player.pursuits.is_empty() {
-        pursue(w);
+    if !w.player.pursuits.is_empty() || !w.player.tellings.is_empty() {
+        crate::court::daily(w);
     }
 }
 
@@ -838,15 +838,9 @@ pub fn peers_notice(w: &mut World, deed: EventId, c: &Comp, _self_drawn: i32, la
         if g.sight >= 55 && (g.understanding / 1000) as u8 + 1 >= magic::needs(c, 0).iter().filter(|x| x.0 != magic::T_PRECISION).map(|x| x.1).max().unwrap_or(2) {
             copy_working(w, q, c, deed);
         }
-        // word goes to their own: a guild or a court, or the court through the guild
-        if level == 2 || matches!(g.role, R_GUILD | R_COURT) {
-            let realm = w.s(here).realm;
-            if !w.player.pursuits.iter().any(|p| p.realm == realm && p.stage < 5) && w.s(w.realms[realm.ix()].capital).culture < 3 {
-                let travel = w.travel_days[here.ix()][w.realms[realm.ix()].capital.ix()] as i32;
-                let by = court_of(w, realm).unwrap_or(PersonId::NONE);
-                w.player.pursuits.push(Pursuit { realm, stage: 0, next: day + travel + 8 + (q.0 % 12) as i32, by, cause: id });
-            }
-        }
+        // word goes to whoever they would tell
+        let belief = if level == 2 && unexplained > pl * 30 { 3 } else { level as u8 };
+        crate::court::peer_read(w, q, id, belief);
     }
 }
 
@@ -872,81 +866,8 @@ pub fn court_of(w: &World, r: RealmId) -> Option<PersonId> {
     w.s(cap).residents.iter().copied().filter(|&p| gift(w, p).map_or(false, |g| g.role == R_COURT) && w.present(p)).max_by_key(|&p| (gift(w, p).unwrap().understanding, std::cmp::Reverse(p)))
 }
 
-/// Stages of a court's interest (`Court.a`).
-pub const PURSUIT: [&str; 6] = ["word", "summons", "marriage", "envy", "attempt", "settled"];
-
-/// What courts do about the traveller, stage by stage. Nothing here has a
-/// ceiling: a court that has tried everything and been refused tries again,
-/// harder, later.
-fn pursue(w: &mut World) {
-    let day = w.day;
-    let here = w.player.loc;
-    for i in 0..w.player.pursuits.len() {
-        let pu = w.player.pursuits[i];
-        if pu.stage >= 5 || day < pu.next || w.player.travelling.is_some() {
-            continue;
-        }
-        let mut rng = Rng::keyed(w.seed, pu.realm.0 as u64, day as i64, P::PURSUIT);
-        let cap = w.realms[pu.realm.ix()].capital;
-        let by = court_of(w, pu.realm).unwrap_or(pu.by);
-        let (stage, next, third, place) = match pu.stage {
-            0 => (1, day + 12 + rng.below(20) as i32, PersonId::NONE, cap),
-            1 => {
-                // an envoy finds the traveller where they are
-                let envoy = w.s(cap).residents.iter().copied().filter(|&p| matches!(w.p(p).occupation, Occupation::Guard | Occupation::Clerk) && w.p(p).health.is_up() && w.p(p).age_on(day) >= 20).nth(rng.below(4) as usize).unwrap_or(PersonId::NONE);
-                (2, day + 60 + rng.below(30) as i32, envoy, here)
-            }
-            2 => {
-                // a house with the gift in its line offers a son or daughter
-                let cand = w.settlements.iter().filter(|s| s.realm == pu.realm).flat_map(|s| s.residents.iter().copied()).filter(|&p| w.p(p).spouse.is_none() && w.p(p).betrothed.is_none() && (18..=30).contains(&w.p(p).age_on(day)) && w.p(p).folk == 0 && gift(w, p).map_or(false, |g| g.talent >= 55)).max_by_key(|&p| (gift(w, p).unwrap().talent, std::cmp::Reverse(p)));
-                (3, day + 120 + rng.below(60) as i32, cand.unwrap_or(PersonId::NONE), here)
-            }
-            3 => (4, day + 150 + rng.below(120) as i32, PersonId::NONE, cap),
-            _ => {
-                // someone is sent; the traveller feels the intent before the blade
-                let hired = w.s(here).residents.iter().copied().filter(|&p| w.p(p).health.is_up() && (20..=45).contains(&w.p(p).age_on(day)) && w.p(p).traits.honest < -20 && w.p(p).spouse.is_none()).nth(rng.below(3) as usize).unwrap_or(PersonId::NONE);
-                // refused, they try again, later and harder
-                (4, day + 360 + rng.below(360) as i32, hired, here)
-            }
-        };
-        let shown = if pu.stage >= 4 { 4 } else { pu.stage + 1 };
-        let mut ev = w.ev(EventKind::Court, place).actor(by).patient(PLAYER).third(third).a(shown as i32).b(pu.realm.0 as i32).sig(if shown >= 3 { 3 } else { 2 }).reason(Reason::Magic).cause(pu.cause);
-        if shown != 4 {
-            ev.witnesses = Vec::new();
-        }
-        w.commit(ev);
-        if shown == 3 && by.is_some() {
-            // the court mage's envy
-            let m = crate::mage::meet(w, by);
-            m.regard = (m.regard as i32 - 60).max(-100) as i8;
-        }
-        if shown == 4 && third.is_some() {
-            // the one sent is seen for what they are and flees the place
-            let old = w.p(third).household;
-            let was_head = w.h(old).head == third;
-            let left = crate::households::leave_region(w, third, PersonId::NONE, Reason::Magic, EventId::NONE, 1);
-            if was_head || w.h(old).members.is_empty() {
-                crate::households::settle_household(w, old, third, Reason::Magic, left);
-            }
-        }
-        let pu = &mut w.player.pursuits[i];
-        pu.stage = stage;
-        pu.next = next;
-        pu.by = by;
-    }
-}
-
-/// The traveller answers a court (from a scene): 0 goes (settled for now), 1 refuses, 2 says nothing.
-pub fn answer_court(w: &mut World, realm: RealmId, how: u8) {
-    let day = w.day;
-    if let Some(pu) = w.player.pursuits.iter_mut().find(|p| p.realm == realm && p.stage < 5) {
-        match how {
-            0 => pu.stage = 5,
-            1 => pu.next = pu.next.min(day + 30),
-            _ => {}
-        }
-    }
-}
+/// Stages of a court's interest, as the summary names them (`court::STAGES`).
+pub const PURSUIT: [&str; 14] = crate::court::STAGES;
 
 // ----- words ---------------------------------------------------------------------------------------------
 
@@ -1038,15 +959,23 @@ pub fn event_text(w: &World, ev: &Event, at: &str) -> String {
             }
         }
         EventKind::Court => {
+            let tr = |p: PersonId| crate::court::who(w, p, ev.day);
             let you = tr(PLAYER);
-            let realm = w.realms.get(ev.b.max(0) as usize).map_or("どこかの国".to_string(), |r| r.name.clone());
+            let realm = w.realms.get((ev.b & 255).max(0) as usize).map_or("どこかの国".to_string(), |r| r.name.clone());
             match ev.a {
+                1 if ev.actor.is_some() => format!("{at}{realm}の{}のもとに、桁の違う魔法使いの話が届いた。", tr(ev.actor)),
                 1 => format!("{at}宮廷に、桁の違う魔法使いの話が届いた（{realm}）。"),
                 2 if ev.third.is_some() => format!("{at}{realm}の使いとして{}が来て、{you}に宮廷へ上がるよう告げた。", tr(ev.third)),
                 2 => format!("{at}{realm}の使いが来て、{you}に宮廷へ上がるよう告げた。"),
                 3 if ev.third.is_some() => format!("{at}{realm}の宮廷の口ききで、{}との縁組みの話が{you}に持ちこまれた。術の才が濃く出た家の者だった。", tr(ev.third)),
                 3 => format!("{at}{realm}から、{you}に縁組みの話が持ちこまれた。"),
-                _ if ev.third.is_some() => format!("{at}{}が、夜更けに{you}の宿へ刃物を持って近づいた。気配を悟られ、そのまま姿を消した。", tr(ev.third)),
+                // an attempt: the one who came (who sent them is not in the sentence)
+                4 if ev.actor.is_some() && ev.actor != PLAYER => {
+                    let gone = !w.present(ev.actor) || w.p(ev.actor).home != ev.place;
+                    let after = if gone { "気配を悟られ、そのまま姿を消した" } else { "気配を悟られ、刃物を取り落として逃げ帰った" };
+                    format!("{at}{}が、夜更けに{you}の宿へ刃物を持って近づいた。{after}。", tr(ev.actor))
+                }
+                4 if ev.third.is_some() => format!("{at}{}が、夜更けに{you}の宿へ刃物を持って近づいた。気配を悟られ、そのまま姿を消した。", tr(ev.third)),
                 _ => format!("{at}宮廷の奥で、{you}を除くべきだという声が上がった（{realm}）。"),
             }
         }
@@ -1062,4 +991,9 @@ pub fn event_text(w: &World, ev: &Event, at: &str) -> String {
         EventKind::Dwelt => crate::dwell::dwelt_text(w, ev, at),
         _ => String::new(),
     }
+}
+
+/// Something mislaid in words.
+pub fn mislaid_text(_w: &World, _ev: &Event, _at: &str) -> String {
+    String::new()
 }

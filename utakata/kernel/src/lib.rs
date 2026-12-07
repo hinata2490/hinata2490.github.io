@@ -6,6 +6,8 @@
 //! model that *voices* people) only read from it and submit validated actions.
 
 pub mod api;
+pub mod court;
+pub mod elves;
 pub mod dwell;
 pub mod economy;
 pub mod folk;

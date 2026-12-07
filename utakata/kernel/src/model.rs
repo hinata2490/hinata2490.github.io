@@ -749,7 +749,6 @@ impl Person {
         self.died.is_none() && self.left.is_none()
     }
     #[inline]
-    #[inline]
     pub fn age_on(&self, day: Day) -> i32 {
         // the stage of life: for an elf, not the years lived (`folk`)
         let y = (day - self.born).max(0) / 360;
@@ -995,6 +994,67 @@ pub struct Pursuit {
     pub by: PersonId,
     /// The event that set it going (the peer's notice).
     pub cause: EventId,
+    /// What this court believes of the traveller: 0 a capable herbalist, 1 a strong
+    /// mage, 2 beyond the court's own mage, 3 beyond anyone they have heard of.
+    #[serde(default)]
+    pub belief: u8,
+    /// The ruler's wish to have the traveller (use, prestige, war), 0..=100.
+    #[serde(default)]
+    pub want: i16,
+    /// The sitting court mage's fear for their place, 0..=100.
+    #[serde(default)]
+    pub dread: i16,
+    /// Slights the crown holds against the traveller (refusals, lies found out, threats).
+    #[serde(default)]
+    pub offence: i16,
+    /// The ruler who decides (as of the last move).
+    #[serde(default)]
+    pub lord: PersonId,
+    /// Where things stand (`court::STATUS`).
+    #[serde(default)]
+    pub status: u8,
+    /// Who keeps an eye on the traveller for this court (NONE: nobody).
+    #[serde(default)]
+    pub watcher: PersonId,
+    /// The plot against the traveller now in hand (its instigator is the plot event's actor).
+    #[serde(default)]
+    pub plot: EventId,
+    /// The last move this court made, and what answer it waits for (`court::AWAIT`).
+    #[serde(default)]
+    pub last: EventId,
+    #[serde(default)]
+    pub awaiting: u8,
+    /// Times the traveller has put the court off.
+    #[serde(default)]
+    pub stalls: u8,
+    /// What the ruler wants the traveller for (`court::MOTIVES`).
+    #[serde(default)]
+    pub motive: u8,
+    /// The degree the traveller claimed when they made light of it (0: never did).
+    #[serde(default)]
+    pub claimed: u8,
+    /// The one reached to do it, and how far the plot has gone (0 none, 1 laid, 2 an agent found).
+    #[serde(default)]
+    pub agent: PersonId,
+    #[serde(default)]
+    pub plot_step: u8,
+    /// The last attempt on the traveller's life, and how far its trail has been followed.
+    #[serde(default)]
+    pub attempt: EventId,
+    #[serde(default)]
+    pub traced: u8,
+}
+
+/// Word of the traveller passing from one person to another (due on `day`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Telling {
+    pub from: PersonId,
+    pub to: PersonId,
+    pub day: Day,
+    /// What the teller believes (as `Pursuit::belief`).
+    pub belief: u8,
+    /// The reading that began it.
+    pub cause: EventId,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -1013,6 +1073,9 @@ pub struct Realm {
     /// Mana the court has gathered and keeps (stones and stores), centi-units.
     #[serde(default)]
     pub store: i32,
+    /// The one who rules from the capital (NONE until the first court business needs one).
+    #[serde(default)]
+    pub lord: PersonId,
 }
 
 /// Name stock of one culture, generated at world creation.
@@ -1109,12 +1172,15 @@ pub struct Player {
     /// The day the traveller last left their own people (before play: from `folk::place_kin`).
     #[serde(default)]
     pub left_home: Day,
+    /// Word of the traveller on its way from mouth to mouth.
+    #[serde(default)]
+    pub tellings: Vec<Telling>,
 }
 
 impl Player {
     /// Standing in `loc` from `day`, as nobody in particular.
     pub fn at(loc: SettleId, day: Day) -> Player {
-        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, grasp: Grasp::default(), grimoire: Vec::new(), insights: Vec::new(), mana: 0, mana_max: 0, theory: LawParams::default(), theory_local: Vec::new(), notebook: Vec::new(), dispensations: Vec::new(), stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new(), born_in: SettleId::NONE, born: 0, house: 0, kin: Vec::new(), sight: 0, pursuits: Vec::new(), dwelling: 0, dwelling_since: 0, left_home: 0 }
+        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, grasp: Grasp::default(), grimoire: Vec::new(), insights: Vec::new(), mana: 0, mana_max: 0, theory: LawParams::default(), theory_local: Vec::new(), notebook: Vec::new(), dispensations: Vec::new(), stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new(), born_in: SettleId::NONE, born: 0, house: 0, kin: Vec::new(), sight: 0, pursuits: Vec::new(), dwelling: 0, dwelling_since: 0, left_home: 0, tellings: Vec::new() }
     }
 }
 

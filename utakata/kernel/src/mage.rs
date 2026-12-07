@@ -311,6 +311,7 @@ pub fn arrive(w: &mut World, s: SettleId, from: SettleId) {
     w.player.conv = None;
     let ev = w.ev(EventKind::Sojourn, s).actor(PLAYER).a(persona as i32).b(from.0 as i32).sig(0).reason(Reason::Custom);
     w.commit(ev);
+    crate::court::arrived(w, s);
     // old acquaintances on the street
     let cands: Vec<PersonId> = w.s(s).residents.iter().copied().filter(|&r| w.p(r).memo.is_some()).collect();
     let mut known = 0;

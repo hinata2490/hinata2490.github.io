@@ -189,10 +189,18 @@ pub enum EventKind {
     Festival,
     Offer,
     Dwelt,
+    // ----- what courts, peers and the elves do (world premises, second pass) -----
+    /// A move in what people make of the traveller: word passed on, a ruler's
+    /// decision, a watcher set, a plot laid, the traveller's answer (`court::MOVES` in `a`).
+    Intrigue,
+    /// The elves' own life: long works, memories told, the old power kept company, word of short-lived friends (`elves::KINDS` in `a`).
+    Elven,
+    /// Something a household cannot find (a tool, a ring, a ewe): `a` what, `b` 1 once found.
+    Mislaid,
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 80] = [
+    pub const ALL: [EventKind; 83] = [
         EventKind::Founder,
         EventKind::SettlementFounded,
         EventKind::Conceived,
@@ -273,6 +281,9 @@ impl EventKind {
         EventKind::Festival,
         EventKind::Offer,
         EventKind::Dwelt,
+        EventKind::Intrigue,
+        EventKind::Elven,
+        EventKind::Mislaid,
     ];
 
     /// The kinds the travelling mage brought (they need the player to act).

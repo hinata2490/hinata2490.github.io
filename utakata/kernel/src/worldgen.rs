@@ -160,7 +160,7 @@ fn lay_out(w: &mut World) {
         };
         let town = SettleId::from_ix(w.settlements.len());
         let name = place_name(&mut rng, culture);
-        w.realms.push(Realm { id: realm, name: format!("{}{}", name, names::SOUNDS[culture as usize].realm_suffix), capital: town, store: 0 });
+        w.realms.push(Realm { id: realm, name: format!("{}{}", name, names::SOUNDS[culture as usize].realm_suffix), capital: town, store: 0, lord: PersonId::NONE });
         w.settlements.push(blank_settlement(town, name, SettleKind::Town, tx, ty, realm, culture, town_terrain));
         let n_sat = 3 + rng.below(2) as usize;
         let hamlet = if rng.permille(700) { rng.below(n_sat as u32) as usize } else { usize::MAX };

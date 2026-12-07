@@ -554,6 +554,9 @@ pub fn kind_key(k: EventKind) -> &'static str {
         Festival => "festival",
         Offer => "offer",
         Dwelt => "dwelt",
+        Intrigue => "intrigue",
+        Elven => "elven",
+        Mislaid => "mislaid",
     }
 }
 
