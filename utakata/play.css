@@ -529,3 +529,24 @@ body.talking #verbs:hover { opacity: .9; }
 
 /* 話しているあいだは、答えるための場所を空ける */
 body.talking #verbs .minor, body.talking #sense, body.talking #hands .thought-next { display: none; }
+
+/* ───────── 時の糸をほどく */
+#veil.m-unravel { background: radial-gradient(ellipse 46% 52% at 50% 50%, rgba(6, 8, 14, .78), rgba(6, 8, 14, .25) 75%, rgba(6, 8, 14, .1)); }
+#veil.m-unravel #veil-inner { padding: 2em 1.6em; }
+.v-unwind { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; min-height: 1.4em; margin: 1.2em auto 0; max-width: 20em; }
+.v-unwind i { display: block; width: 1px; height: 1.1em; background: rgba(232, 214, 160, .75); animation: linein .8s ease both; }
+.v-line.unlived-line, .unlived-line { color: var(--ink-soft); font-style: normal; text-decoration: line-through; text-decoration-color: rgba(200, 190, 170, .35); text-decoration-thickness: 1px; }
+.thought-next.leave { border-left-color: rgba(190, 200, 230, .6); background: linear-gradient(90deg, rgba(190, 200, 230, .08), transparent 70%); }
+.thought-next.leave .thought-act { color: #cfd6ea; }
+.unlived { margin: 0 0 1.8em; padding: .2em 0 .4em 1em; border-left: 1px solid rgba(190, 200, 230, .35); }
+.unlived-head { font-size: .78em; letter-spacing: .35em; color: var(--ink-mute); margin: 0 0 .6em; }
+.unlived-span { font-size: .8em; color: var(--ink-mute); margin: .4em 0 .2em; letter-spacing: .12em; }
+.unlived-line { margin: 0 0 .3em; font-size: .92em; line-height: 1.9; }
+#sheet-body.notebook .unlived { border-left-color: rgba(80, 90, 120, .35); }
+#sheet-body.notebook .unlived-head, #sheet-body.notebook .unlived-span { color: #7a6a52; }
+#sheet-body.notebook .unlived-line { color: #5d5446; text-decoration-color: rgba(60, 50, 40, .35); }
+.passage .mornings-lead { margin: .2em 0 .3em; color: #e8dcc0; }
+.mornings { display: flex; flex-wrap: wrap; gap: .2em 1.1em; margin: 0 0 .5em; }
+.morning { background: none; border: 0; padding: .2em 0; cursor: pointer; color: #f0d9a0; font-size: .98em; letter-spacing: .1em; border-bottom: 1px solid rgba(240, 217, 160, .25); transition: color .25s, border-color .25s; }
+.morning:hover, .morning:focus-visible { color: var(--gold-hi); border-bottom-color: var(--gold); outline: none; }
+.mornings.spent .morning { pointer-events: none; opacity: .35; }

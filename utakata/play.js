@@ -207,6 +207,7 @@ const G = {
   shot: 'approach', arriving: true, focus: false, castShot: null,
   talking: false,
   autoTalked: {},
+  deedDay: {},
   labels: {},       // 人の呼び名（農婦のトミンカ）。scene.people に出ない人のぶん   // この滞在で、向こうから来た人
   busy: false,
   dev: /[?&]dev\b/.test(location.search),
@@ -226,7 +227,7 @@ function writeSave() {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       v: 1, seed: G.seed, digest: G.digest, journal: G.journal, hash: G.hash,
       day: G.sum ? G.sum.day : null, date: G.sum ? G.sum.date : null,
-      deeds: G.deeds, met: G.met, seen: G.seen,
+      deeds: G.deeds, deedDay: G.deedDay, met: G.met, seen: G.seen,
     }));
     G.canSave = true;
   } catch (e) { G.canSave = false; }
@@ -1446,7 +1447,11 @@ function renderVerbs() {
     sc.shrine ? ['pray', '祠へ行く', () => openPray()] : null,
     ['notes', '覚え書きをめくる', () => openNotebook()],
   ].filter(Boolean);
+  const leave = G.sum.player.unravel;
   v.replaceChildren(...[
+    leave && !G.thought ? h('button', {
+      type: 'button', class: 'thought-next in-hands leave', 'data-verb': 'unravel', onclick: guard(() => callPower()),
+    }, h('span', { class: 'thought-act', text: `${leave.power || '古いもの'}を呼んで、時の糸をほどく` })) : null,
     thoughtEl('in-hands'),
     h('div', { class: 'main' }, main.map(([k, t, f]) => h('button', { type: 'button', 'data-verb': k, onclick: guard(f), text: t }))),
     h('div', { class: 'minor' }, minor.map(([k, t, f]) => h('button', { type: 'button', 'data-verb': k, onclick: guard(f), text: t }))),
@@ -1962,6 +1967,7 @@ async function release() {
   let r;
   try { r = await act(req); } catch (e) { G.busy = false; fail(e); return; }
   G.deeds.push(r.event);
+  G.deedDay[r.event] = G.sum.day;
   G.thought = null;
   writeSave();
   spell(req.working.quantity, r.outcome, req.working.scope);
@@ -2090,7 +2096,7 @@ async function analyse(key) {
 function openSheet(cls, ...kids) {
   const sh = $('#sheet');
   $('#sheet-body').className = cls || '';
-  $('#sheet-body').replaceChildren(h('button', { type: 'button', class: 'close', onclick: closeSheet, text: '閉じる' }), ...kids);
+  $('#sheet-body').replaceChildren(h('button', { type: 'button', class: 'close', onclick: closeSheet, text: '閉じる' }), ...kids.filter((k) => k !== null && k !== undefined));
   sh.hidden = false;
   document.body.classList.add('sheeted');
   renderFigures();
@@ -2414,6 +2420,88 @@ async function afterArrival(opts) {
   letThemCome();
 }
 
+// ════════════════════════════════════════════════════════════════════ 時の糸をほどく
+
+/** 古いものの許しを使う：戻りたい朝を思い浮かべて、呼ぶ。どこにいても。 */
+function callPower() {
+  leaveTalk();
+  const u = G.sum.player.unravel;
+  if (!u) return;
+  const today = G.sum.day;
+  const backs = [1, 2, 3, 5, 7, 10, 15, 20, 30].filter((d) => today - d >= u.earliest && today - d <= u.latest);
+  const kids = [
+    h('p', { class: 'kicker', text: '時の糸をほどく' }),
+    para(`${u.power || '古いもの'}は言った。戻りたい日を思い浮かべて、呼べ、と。`, 'quiet'),
+  ];
+  const box = h('div', { class: 'choices' });
+  const days = h('div', { class: 'mornings' });
+  for (const d of backs) {
+    days.append(h('button', {
+      type: 'button', class: 'morning', 'data-back': d,
+      onclick: guard(() => { box.classList.add('spent'); days.classList.add('spent'); return unravel(d); }),
+    }, d === 1 ? '昨日' : `${kan(d)}日前`));
+  }
+  kids.push(h('p', { class: 'mornings-lead', text: 'どの朝を思い浮かべる。' }), days);
+  box.append(h('button', {
+    type: 'button', class: 'choice pass-by', onclick: () => { box.classList.add('spent'); passage([h('p', { class: 'you' }, h('span', { class: 'you-tag', text: 'あなた' }), 'いまは、呼ばずにおく。')]); },
+  }, h('span', { class: 'dash', text: '——' }), 'いまは、呼ばずにおく'));
+  kids.push(box);
+  passage(kids, 'cast');
+}
+
+/** ほどく：絵の中で日々が逆に巡り、その朝に戻る。カーネルは世界を最初から生み直してそこまでたどるので、時間がかかる。 */
+async function unravel(daysBack) {
+  if (G.busy) return;
+  G.busy = true;
+  const fromDate = G.sum.date;
+  openVeil('unravel');
+  const vi = $('#veil-inner');
+  const marks = h('p', { class: 'v-unwind', 'aria-hidden': 'true' });
+  vi.replaceChildren(h('p', { class: 'v-date from', text: fromDate }), marks);
+  let done = false, r = null, err = null;
+  const work = ask({ cmd: 'unravel', days_back: daysBack }).then((x) => { r = x; }, (e) => { err = e; }).finally(() => { done = true; });
+  // 日が逆に巡る：夜→夕暮れ→昼→朝→（前の日の）夜……
+  const BACK = ['night', 'dusk', 'day', 'dawn'];
+  let i = BACK.indexOf((Stage.want && Stage.want.time) || 'day');
+  if (i < 0) i = 0;
+  let turned = 0;
+  while (!done || turned < daysBack * 4) {
+    i = (i + 1) % 4;
+    turned++;
+    if (BACK[i] === 'night') marks.append(h('i'));
+    await showPicture({ override: { time: BACK[i], falling: null, weather: 'clear' }, slow: false });
+    await sleep(done ? 180 : 420);
+    if (turned > 400) break;
+  }
+  await work;
+  if (err) { G.busy = false; closeVeil(); fail(err); return; }
+  // 日誌はカーネルのものに揃える（読み込み直せば、同じ世界に戻る）
+  G.journal = r.journal.slice();
+  for (const [id, day] of Object.entries(G.deedDay)) if (day >= r.to_day) { G.deeds = G.deeds.filter((x) => String(x) !== id); delete G.deedDay[id]; }
+  G.thought = null; G.talking = false; G.castShot = null;
+  try { G.hash = (await ask({ cmd: 'state_hash' })).hash; } catch (e) { /* 保存は続ける */ }
+  await refresh();
+  G.shot = 'street'; G.arriving = false;
+  writeSave();
+  await showPicture({ slow: true });
+  vi.append(h('p', { class: 'v-date to', text: r.date }));
+  const list = h('div', { class: 'v-news' });
+  vi.append(list);
+  list.append(h('p', { class: 'v-line', text: undate(r.text) }));
+  for (const m of (r.memories || []).slice(0, 3)) { await sleep(380); list.append(h('p', { class: 'v-line unlived-line', text: undate(m) })); }
+  vi.append(h('p', { class: 'v-go' }, h('button', {
+    type: 'button', class: 'primary', id: 'wake',
+    onclick: () => {
+      closeVeil();
+      G.seen[here()] = G.sum.day;
+      writeSave();
+      renderAll();
+      passage(sceneProse(G.scene, { lead: `${G.sum.date.split(' ').pop()}の朝。` }), 'scene');
+    },
+  }, '目を開ける')));
+  G.busy = false;
+}
+
 // ════════════════════════════════════════════════════════════════════ 墓地・祠・覚え書き
 
 async function walkGraves() {
@@ -2478,8 +2566,14 @@ async function openNotebook() {
     h('p', { class: 'note-date', text: e.date }),
     h('p', { class: 'note-text', text: undate(e.text) }),
     G.dev && e.truth ? h('p', { class: 'devline', text: `truth: ${e.truth}` }) : null));
+  const unlived = (G.sum.player.unlived || []).slice().reverse();
   openSheet('notebook',
     h('h2', { text: '覚え書き' }),
+    unlived.length ? h('div', { class: 'unlived' },
+      h('p', { class: 'unlived-head', text: '起きなかった日々' }),
+      unlived.map((u) => h('div', { class: 'unlived-course' },
+        h('p', { class: 'unlived-span', text: `${kan(u.from - u.to)}日ぶん` }),
+        (u.lines || []).slice(0, 12).map((l) => h('p', { class: 'unlived-line', text: undate(l) }))))) : null,
     ins.length ? h('div', { class: 'insights' }, ins.map((i) => para(i.text, 'insight'))) : null,
     entries.length ? h('div', { class: 'notes' }, entries) : para('まだ、何も書いていない。', 'quiet'),
   );
@@ -2518,7 +2612,7 @@ async function opening(seed) {
     h('p', { class: 'v-line breathe', text: '世界を生んでいる。' }),
     G.canSave ? null : h('p', { class: 'v-line quiet forget', text: 'この窓では、旅のことは残らない。閉じれば、はじめからになる。' }),
   );
-  G.seed = seed; G.journal = []; G.deeds = []; G.met = {}; G.seen = {};
+  G.seed = seed; G.journal = []; G.deeds = []; G.deedDay = {}; G.met = {}; G.seen = {};
   try {
     await ask({ cmd: 'new', seed });
     G.journal.push({ cmd: 'new', seed });
@@ -2587,7 +2681,7 @@ async function resume(save) {
   const vi = $('#veil-inner');
   const status = h('p', { class: 'v-line breathe', text: '世界を思い出している。' });
   vi.replaceChildren(h('p', { class: 'title', text: 'うたかた' }), status);
-  G.seed = save.seed; G.deeds = save.deeds || []; G.met = save.met || {}; G.seen = save.seen || {};
+  G.seed = save.seed; G.deeds = save.deeds || []; G.deedDay = save.deedDay || {}; G.met = save.met || {}; G.seen = save.seen || {};
   const journal = save.journal || [];
   const changed = save.digest && G.digest && save.digest !== G.digest;
   let broke = null;
@@ -2595,10 +2689,11 @@ async function resume(save) {
   try {
     for (let i = 0; i < journal.length; i++) {
       const req = journal[i];
+      if (req.cmd === 'unravel') status.textContent = '世界を思い出している。　ほどいた時の糸を、もう一度ほどいている。';
       try {
         const r = await ask(req);
         G.journal.push(req);
-        if (r.date && (req.cmd === 'wait' || req.cmd === 'travel' || req.cmd === 'dwell')) status.textContent = `世界を思い出している。　${r.date}`;
+        if (r.date && (req.cmd === 'wait' || req.cmd === 'travel' || req.cmd === 'dwell' || req.cmd === 'unravel')) status.textContent = `世界を思い出している。　${r.date}`;
       } catch (e) {
         if (req.cmd === 'new') throw e;
         broke = { at: i, error: String(e.message || e) };
