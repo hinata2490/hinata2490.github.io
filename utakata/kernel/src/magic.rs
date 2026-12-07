@@ -2045,6 +2045,8 @@ pub fn apply_by(w: &mut World, k: Caster, deed: EventId, c: &Comp, e: &Effects) 
                 w.laws.local.retain(|l| !(l.place == *s && l.until != 0));
                 w.laws.local.insert(0, LocalLaw { place: *s, params, until: *until });
             }
+            // what a working of knowing shows goes to the one who worked it: only the traveller's are kept here
+            Change::Insight { .. } if matches!(k, Caster::Npc(_)) => {}
             Change::Insight { q, subject, a, b } => {
                 let ins = &mut w.player.insights;
                 if ins.len() >= 40 {

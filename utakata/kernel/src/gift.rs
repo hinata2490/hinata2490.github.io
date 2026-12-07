@@ -976,6 +976,13 @@ pub fn event_text(w: &World, ev: &Event, at: &str) -> String {
                     format!("{at}{}が、夜更けに{you}の宿へ刃物を持って近づいた。{after}。", tr(ev.actor))
                 }
                 4 if ev.third.is_some() => format!("{at}{}が、夜更けに{you}の宿へ刃物を持って近づいた。気配を悟られ、そのまま姿を消した。", tr(ev.third)),
+                5 => match ev.b >> 8 & 15 {
+                    crate::court::T_RAIN => format!("{at}{realm}の宮廷が、仕える{you}に、日照りのこの地へ雨を呼ぶよう求めた。"),
+                    crate::court::T_HEAL => format!("{at}{realm}の宮廷が、仕える{you}に、{}を診るよう求めた。", tr(ev.patient)),
+                    _ => format!("{at}{realm}の宮廷が、仕える{you}に、この季節は宮廷に詰めているよう求めた。"),
+                },
+                6 if ev.b & 1 == 1 => format!("{at}{}は、{you}が求めに応えたことを喜んだ。", tr(ev.actor)),
+                6 => format!("{at}{}は、{you}が求めに応えなかったことを、口には出さずに覚えた。", tr(ev.actor)),
                 _ => format!("{at}宮廷の奥で、{you}を除くべきだという声が上がった（{realm}）。"),
             }
         }

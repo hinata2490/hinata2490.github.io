@@ -272,12 +272,15 @@ fn a_peer_reads_the_degree_and_the_court_follows() {
     w.step(1);
     let (sc, _) = talk::scene_for(&w, noticed[0]).expect("no scene");
     assert_eq!(sc.id, "peer");
-    // and the court follows, as real events, escalating
+    // and word goes on from them, as real events: to whom depends on who they are
     let mark = w.log.events.len();
     w.step(3 * 360);
-    let stages: Vec<i32> = w.log.events[mark..].iter().filter(|e| e.kind == EventKind::Court).map(|e| e.a).collect();
-    for st in 1..=4 {
-        assert!(stages.contains(&st), "court stage {st} missing: {stages:?}");
+    let told = w.log.events[mark..].iter().filter(|e| e.kind == EventKind::Intrigue && e.a == utakata_kernel::court::TOLD).count();
+    assert!(told > 0, "no one passed the word on");
+    // no blade comes for a traveller who has given no one cause: an attempt needs a plot behind it
+    for e in w.log.events[mark..].iter().filter(|e| e.kind == EventKind::Court && e.a == 4) {
+        let hired = w.log.get(e.causes[0]).unwrap();
+        assert_eq!(hired.kind, EventKind::Intrigue);
     }
 }
 

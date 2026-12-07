@@ -61,12 +61,13 @@ pub const S_DORMANT: u8 = 8;
 pub const S_BOUND: u8 = 9;
 
 /// What answer a court waits for (`Pursuit::awaiting`).
-pub const AWAIT: [&str; 5] = ["none", "summons", "match", "guild", "audience"];
+pub const AWAIT: [&str; 6] = ["none", "summons", "match", "guild", "audience", "task"];
 pub const A_NONE: u8 = 0;
 pub const A_SUMMONS: u8 = 1;
 pub const A_MATCH: u8 = 2;
 pub const A_GUILD: u8 = 3;
 pub const A_AUDIENCE: u8 = 4;
+pub const A_TASK: u8 = 5;
 
 /// What a ruler wants the traveller for.
 pub const MOTIVES: [&str; 4] = ["stores", "rain", "war", "prestige"];
@@ -217,7 +218,7 @@ pub fn who(w: &World, p: PersonId, day: Day) -> String {
         return l;
     }
     if gift::gift(w, p).map_or(false, |g| g.role == R_COURT) {
-        return format!("宮廷魔法使いの{}", n::given(w, p));
+        return format!("宮廷魔法使いの{}", w.p(p).given);
     }
     n::person_ref(w, p, RefStyle::Trade, day)
 }
@@ -394,7 +395,7 @@ fn new_pursuit(w: &mut World, realm: RealmId, by: PersonId, cause: EventId) -> u
         return i;
     }
     let day = w.day;
-    w.player.pursuits.push(Pursuit { realm, stage: 0, next: day, by, cause, belief: 0, want: 0, dread: 0, offence: 0, lord: PersonId::NONE, status: S_NONE, watcher: PersonId::NONE, plot: EventId::NONE, last: EventId::NONE, awaiting: A_NONE, stalls: 0, motive: 0, claimed: 0, agent: PersonId::NONE, plot_step: 0, attempt: EventId::NONE, traced: 0 });
+    w.player.pursuits.push(Pursuit { realm, stage: 0, next: day, by, cause, belief: 0, want: 0, dread: 0, offence: 0, lord: PersonId::NONE, status: S_NONE, watcher: PersonId::NONE, plot: EventId::NONE, last: EventId::NONE, awaiting: A_NONE, stalls: 0, motive: 0, claimed: 0, agent: PersonId::NONE, plot_step: 0, attempt: EventId::NONE, traced: 0, task: EventId::NONE });
     w.player.pursuits.len() - 1
 }
 
@@ -617,8 +618,8 @@ fn consider_plot(w: &mut World, i: usize) {
     if pu.plot_step != 0 || matches!(pu.status, S_FEARED) {
         return;
     }
-    // one who was found out does not try again soon
-    if pu.traced >= 2 {
+    // one who was found out does not try again soon; one who failed lets it cool first
+    if pu.traced >= 2 || w.log.get(pu.attempt).map_or(false, |e| w.day - e.day < 2 * DAYS_PER_YEAR) {
         return;
     }
     let realm = pu.realm;
@@ -773,7 +774,7 @@ fn plot_step(w: &mut World, i: usize) {
                 pu.plot_step = 0;
                 pu.traced = 0;
                 pu.stage = 4;
-                pu.next = day + 2 * DAYS_PER_YEAR;
+                pu.next = day + 30;
             }
             // one sworn to it, or bold, runs; a frightened neighbour stays and hides it badly
             let flees = w.p(agent).home != here || w.p(agent).traits.bold >= 0;
@@ -825,10 +826,14 @@ pub fn daily(w: &mut World) {
             S_HEARD if pu.awaiting == A_NONE => ruler_decides(w, i),
             S_HEARD | S_SUMMONED | S_WATCHED | S_DORMANT | S_SERVING | S_RETAINED | S_BOUND if pu.awaiting != A_NONE => {
                 // no answer in time: once it is put off; then it is taken as a refusal
-                let k = if pu.stalls == 0 { ANS_STALL } else { ANS_REFUSE };
+                let k = if pu.stalls == 0 && pu.awaiting != A_TASK { ANS_STALL } else { ANS_REFUSE };
                 let _ = respond(w, i, k, true);
             }
             S_WATCHED => watch_report(w, i),
+            S_SERVING | S_RETAINED => {
+                service(w, i);
+                consider_plot(w, i);
+            }
             _ => {
                 w.player.pursuits[i].next = day + 90;
                 consider_plot(w, i);
@@ -846,6 +851,7 @@ fn watch_report(w: &mut World, i: usize) {
     let day = w.day;
     let pu = w.player.pursuits[i];
     let w8 = pu.watcher;
+    let mut rose = false;
     if w8.is_some() && w.present(w8) {
         let cap = capital(w, pu.realm);
         let seen = w.player.deeds.iter().rev().map(|&d| &w.log.events[d.ix()]).take_while(|e| day - e.day <= 120).filter(|e| e.place == w.p(w8).home && !crate::mage::small(e)).count() as i32;
@@ -857,11 +863,12 @@ fn watch_report(w: &mut World, i: usize) {
         if seen >= 2 {
             let p = &mut w.player.pursuits[i];
             p.belief = (p.belief + 1).min(3);
+            rose = true;
         }
     }
     let (want, motive) = weigh(w, i);
     // what the watcher saw makes the ruler want the traveller after all: a summons
-    if w.player.pursuits[i].status == S_WATCHED && w.player.pursuits[i].awaiting == A_NONE && want >= 45 && w.player.pursuits[i].offence < 40 && w.player.pursuits[i].stalls < 2 {
+    if rose && w.player.pursuits[i].status == S_WATCHED && w.player.pursuits[i].awaiting == A_NONE && want >= 45 && w.player.pursuits[i].offence < 40 && w.player.pursuits[i].stalls < 2 {
         let lord = lord_of(w, w.player.pursuits[i].realm);
         let cap = capital(w, w.player.pursuits[i].realm);
         let last = w.player.pursuits[i].last;
@@ -996,6 +1003,7 @@ pub fn answers_open(w: &World, i: usize) -> Vec<&'static str> {
         A_AUDIENCE => vec!["serve", "bargain", "refuse", "stall", "lie", "threaten"],
         A_MATCH => vec!["accept", "refuse", "stall", "leave"],
         A_GUILD => vec!["serve", "bargain", "refuse", "stall", "leave"],
+        A_TASK => vec!["accept", "refuse", "leave"],
         _ => match pu.status {
             S_WATCHED | S_HEARD | S_DORMANT => vec!["go", "leave", "threaten"],
             S_SERVING | S_RETAINED | S_BOUND => vec!["leave"],
@@ -1120,6 +1128,21 @@ fn respond(w: &mut World, i: usize, k: i32, silent: bool) -> Result<Vec<String>,
                 consider_plot(w, i);
             }
         }
+        ANS_REFUSE if awaiting == A_TASK => {
+            let pu = &mut w.player.pursuits[i];
+            pu.awaiting = A_NONE;
+            pu.task = EventId::NONE;
+            pu.offence = (pu.offence + 15).min(100);
+            pu.stalls = pu.stalls.saturating_add(1);
+            pu.next = day + 90;
+            out.push(if silent { "返事のないまま日が過ぎた。宮廷は、それを断りと受け取った。".to_string() } else { "使いは黙って頭を下げ、引き下がった。仕える者の断りは、軽くは受け取られない。".to_string() });
+            if w.player.pursuits[i].stalls >= 3 {
+                // one who will not do what they are kept for is let go, and watched
+                set_status(w, i, S_WATCHED);
+                set_watch(w, i, lord, id);
+                out.push(format!("{rname}の宮廷は、あなたを仕える者として扱うのをやめた。"));
+            }
+        }
         ANS_REFUSE => {
             let pride = (lt.bold as i32 - lt.kind as i32).max(0) / 5;
             let silent_slight = if silent { 10 } else { 0 };
@@ -1143,6 +1166,7 @@ fn respond(w: &mut World, i: usize, k: i32, silent: bool) -> Result<Vec<String>,
             }
             let pu = &mut w.player.pursuits[i];
             pu.offence = (pu.offence + 8 + pride as i16 + silent_slight).min(100);
+            pu.stalls = pu.stalls.saturating_add(1);
             pu.awaiting = A_NONE;
             pu.next = day + 90 + rng.below(60) as i32;
             if !matches!(pu.status, S_SERVING | S_RETAINED | S_BOUND) {
@@ -1211,6 +1235,18 @@ fn respond(w: &mut World, i: usize, k: i32, silent: bool) -> Result<Vec<String>,
             }
             spread(w, i);
         }
+        ANS_ACCEPT if awaiting == A_TASK => {
+            let t = w.player.pursuits[i].task;
+            let (place, kind) = w.log.get(t).map_or((SettleId::NONE, 0), |e| (e.place, e.b >> 8 & 15));
+            let pu = &mut w.player.pursuits[i];
+            pu.awaiting = A_NONE;
+            pu.next = day + TASK_DAYS;
+            out.push(match kind {
+                T_RAIN => format!("「では、{}の畑を頼む。ひと月のうちに」", n::sname(w, place)),
+                T_HEAL => "「では、すぐに診てやってくれ」".to_string(),
+                _ => format!("「では、この季節は{}に詰めていてもらう」", n::sname(w, place)),
+            });
+        }
         ANS_ACCEPT => {
             set_status(w, i, S_BOUND);
             let pu = &mut w.player.pursuits[i];
@@ -1238,6 +1274,91 @@ fn displaced(w: &mut World, i: usize, cause: EventId) {
     let pu = &mut w.player.pursuits[i];
     pu.dread = if bitter { (pu.dread + 40).min(100) } else { (pu.dread - 20).max(0) };
     consider_plot(w, i);
+}
+
+// ----- in service ----------------------------------------------------------------------------------------------
+
+/// What a court asks of one who serves it.
+pub const T_RAIN: i32 = 0;
+pub const T_HEAL: i32 = 1;
+pub const T_ATTEND: i32 = 2;
+const TASK_DAYS: i32 = 30;
+
+/// A season in service: the court asks for what it keeps the traveller for, and
+/// remembers whether it was done.
+fn service(w: &mut World, i: usize) {
+    let day = w.day;
+    let pu = w.player.pursuits[i];
+    let realm = pu.realm;
+    let cap = capital(w, realm);
+    let lord = lord_of(w, realm);
+    // first, the last request: was it done?
+    if pu.task.is_some() {
+        let t = w.log.events[pu.task.ix()].clone();
+        let kind = t.b >> 8 & 15;
+        let done = match kind {
+            T_RAIN => w.player.deeds.iter().rev().map(|&d| &w.log.events[d.ix()]).take_while(|e| e.day >= t.day).any(|e| e.place == t.place && crate::mage::deed_info(e).comp.quantity == crate::magic::Q_WATER && !crate::mage::deed_info(e).harm),
+            T_HEAL => !w.present(t.patient) || !matches!(w.p(t.patient).health, Health::Ill { .. } | Health::Failing { .. }) && w.player.deeds.iter().rev().map(|&d| &w.log.events[d.ix()]).take_while(|e| e.day >= t.day).any(|e| e.patient == t.patient),
+            _ => w.player.loc == t.place,
+        };
+        let mut ev = w.ev(EventKind::Court, cap).actor(lord).patient(PLAYER).a(6).b(done as i32 | (realm.0 as i32) << 8).sig(1).reason(Reason::Magic).cause(pu.task);
+        ev.witnesses = Vec::new();
+        let id = w.commit(ev);
+        let p = &mut w.player.pursuits[i];
+        p.task = EventId::NONE;
+        p.last = id;
+        if done {
+            p.offence = (p.offence - 10).max(0);
+            p.want = (p.want + 5).min(100);
+        } else {
+            p.offence = (p.offence + 12).min(100);
+            p.stalls = p.stalls.saturating_add(1);
+        }
+        p.next = day + 60;
+        if !done && w.player.pursuits[i].stalls >= 3 {
+            set_status(w, i, S_WATCHED);
+            set_watch(w, i, lord, id);
+        }
+        return;
+    }
+    // then, what is needed now
+    let mut rng = Rng::keyed(w.seed, realm.0 as u64, day as i64, P::COURT_MOVE + 7);
+    let dry = w.settlements.iter().filter(|s| s.realm == realm && s.culture < crate::folk::ELF_CULTURE && s.weather == Weather::Drought).map(|s| s.id).min_by_key(|&s| (days_between(w, cap, s), s));
+    let lh = if lord.is_some() { Some(w.p(lord).household) } else { None };
+    let sick = lh.and_then(|h| w.h(h).members.iter().copied().find(|&m| w.present(m) && matches!(w.p(m).health, Health::Ill { .. })));
+    let (kind, place, patient) = if let Some(s) = dry {
+        (T_RAIN, s, PersonId::NONE)
+    } else if let Some(m) = sick {
+        (T_HEAL, cap, m)
+    } else if rng.permille(400) {
+        (T_ATTEND, cap, PersonId::NONE)
+    } else {
+        w.player.pursuits[i].next = day + 90;
+        return;
+    };
+    let envoy = w.s(cap).residents.iter().copied().filter(|&r| w.present(r) && w.p(r).health.is_up() && matches!(w.p(r).occupation, Occupation::Clerk | Occupation::Guard)).min_by_key(|&r| (rng.below(1000), r)).unwrap_or(PersonId::NONE);
+    let mut ev = w.ev(EventKind::Court, place).actor(lord).patient(patient).third(envoy).a(5).b(realm.0 as i32 | kind << 8).sig(1).reason(Reason::Magic).cause(pu.last);
+    ev.witnesses = Vec::new();
+    let id = w.commit(ev);
+    let next = day + 20 + days_between(w, w.player.loc, cap);
+    let p = &mut w.player.pursuits[i];
+    p.task = id;
+    p.last = id;
+    p.awaiting = A_TASK;
+    p.next = next;
+}
+
+/// The court's request in its own words.
+fn task_line(w: &World, i: usize) -> Option<String> {
+    let pu = w.player.pursuits[i];
+    let t = w.log.get(pu.task)?;
+    let rname = &w.realms[pu.realm.ix()].name;
+    let title = lord_title(w, pu.realm);
+    Some(match t.b >> 8 & 15 {
+        T_RAIN => format!("{rname}の宮廷から使いが来た。「{}が日照りで干上がっている。{title}は、あそこへ雨をと仰せだ」", n::sname(w, t.place)),
+        T_HEAL => format!("{rname}の宮廷から使いが来た。「{title}の家の{}が熱を出して臥せっている。診てもらいたい」", n::given(w, t.patient)),
+        _ => format!("{rname}の宮廷から使いが来た。「この季節は宮廷に詰めていてもらいたいと、{title}は仰せだ。客がある」"),
+    })
 }
 
 // ----- following a trail ----------------------------------------------------------------------------------------
@@ -1368,7 +1489,12 @@ pub fn view_lines(w: &World, i: usize) -> Vec<String> {
         A_SUMMONS => {
             let envoy = w.log.get(pu.last).filter(|e| e.kind == EventKind::Court && e.a == 2).map(|e| e.third).filter(|p| p.is_some());
             let who = envoy.map_or(format!("{rname}の使い"), |e| format!("{rname}の使いの{}", n::person_ref(w, e, RefStyle::Trade, day)));
-            v.push(format!("{who}が言った。「{}。宮廷へお越し願いたい」", motive_words(pu.motive, lord_title(w, pu.realm))));
+            let title = lord_title(w, pu.realm);
+            v.push(if pu.stalls == 0 {
+                format!("{who}が言った。「{}。宮廷へお越し願いたい」", motive_words(pu.motive, title))
+            } else {
+                format!("{who}が言った。「先のお返事は{title}に伝えてございます。それでも、いま一度と仰せです。{}。宮廷へお越し願いたい」", motive_words(pu.motive, title))
+            });
         }
         A_AUDIENCE => v.push(if w.player.loc == capital(w, pu.realm) { audience_line(w, i) } else { format!("{}で、宮廷があなたを待っている。", n::sname(w, capital(w, pu.realm))) }),
         A_MATCH => {
@@ -1377,6 +1503,7 @@ pub fn view_lines(w: &World, i: usize) -> Vec<String> {
                 v.push(format!("{rname}の宮廷の口ききで、{}との縁組みの話が来ている。", n::person_ref(w, c, RefStyle::Trade, day)));
             }
         }
+        A_TASK => v.extend(task_line(w, i)),
         A_GUILD => v.push("町の組合から使いが来た。「この国で人を診るなら、組合に入って決まりの礼金を納めてもらう。それが筋だ」".to_string()),
         _ => {}
     }
@@ -1419,7 +1546,11 @@ pub fn intrigue_text(w: &World, ev: &Event, at: &str) -> String {
         WATCH_SET => format!("{at}{}が、{}に銀を渡し、旅の者のことを知らせるよう頼んだ。", tr(ev.actor), tr(ev.third)),
         ANSWER => {
             let k = (ev.b & 255) as usize;
-            let what = ANSWERS.get(k).map_or("答えた", |a| a.1);
+            let what = match (k as i32, (ev.b >> 16) as u8) {
+                (ANS_ACCEPT, A_TASK) => "引き受ける",
+                (ANS_REFUSE, A_TASK) => "できぬと断る",
+                _ => ANSWERS.get(k).map_or("答えた", |a| a.1),
+            };
             format!("{at}{}は、{}の求めに「{what}」と答えた。", tr(PLAYER), realm((ev.b >> 8) & 255))
         }
         PLOT => format!("{at}{}が{}を呼び、人目を避けて長く話しこんだ。", tr(ev.actor), tr(ev.third)),

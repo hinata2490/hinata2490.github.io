@@ -1043,6 +1043,9 @@ pub struct Pursuit {
     pub attempt: EventId,
     #[serde(default)]
     pub traced: u8,
+    /// While in service: the court's standing request of the traveller (a Court event), if any.
+    #[serde(default)]
+    pub task: EventId,
 }
 
 /// Word of the traveller passing from one person to another (due on `day`).
