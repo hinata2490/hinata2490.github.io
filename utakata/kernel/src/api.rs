@@ -16,11 +16,22 @@
 //! `late_spouse`, `byname`; `scene.heard[]` and `wait.news[]` items gain
 //! `via {person, from}` and `stage`; `scene.people[]` gains `kind`, `with`,
 //! `event`; `metrics` gains `m1b`.
+//!
+//! The mage (additive): `persona {name?, trade?}`, `magic {omniscient?}`,
+//! `grimoire`, `compose {working, target?, source?, props?, venue?, slot?,
+//! send_away?, proxy?}` (the mage's own expectation), `cast {same}` (always
+//! cast; returns what was seen), `study {topic, days}`, `analyse {working?}`,
+//! `notebook {limit?, omniscient?}`, `save_working {name, working}`,
+//! `talk {person}`, `say {choice}`. `scene` gains `slot`, `weather`,
+//! `trouble`, `about_you`, `remembrance`, `approach`, `land`, `self`.
 
 use crate::economy;
 use crate::events::{Event, EventKind};
 use crate::ids::*;
 use crate::lore;
+use crate::mage;
+use crate::magic::{self, Args, How};
+use crate::talk;
 use crate::metrics;
 use crate::model::*;
 use crate::narrate::{self as n, RefStyle};
@@ -73,7 +84,7 @@ impl Session {
             "ping" => return json!({ "ok": true, "kernel": "utakata", "api": API_VERSION }),
             "new" => self.cmd_new(req),
             "load" => self.cmd_load(req),
-            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" => match self.world.as_mut() {
+            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" | "persona" | "grimoire" | "magic" | "compose" | "cast" | "study" | "analyse" | "notebook" | "save_working" | "talk" | "say" => match self.world.as_mut() {
                 None => Err("no world yet: send {\"cmd\":\"new\",\"seed\":1} first".to_string()),
                 Some(w) => match cmd {
                     "step" => cmd_step(w, req),
@@ -93,6 +104,17 @@ impl Session {
                     "scene" => cmd_scene(w, req),
                     "lore" => cmd_lore(w, req),
                     "knows" => cmd_knows(w, req),
+                    "persona" => cmd_persona(w, req),
+                    "grimoire" => cmd_grimoire(w),
+                    "magic" => cmd_magic(w, req),
+                    "compose" => cmd_compose(w, req),
+                    "cast" => cmd_cast(w, req),
+                    "study" => cmd_study(w, req),
+                    "analyse" => cmd_analyse(w, req),
+                    "notebook" => cmd_notebook(w, req),
+                    "save_working" => cmd_save_working(w, req),
+                    "talk" => cmd_talk(w, req),
+                    "say" => cmd_say(w, req),
                     _ => cmd_graveyard(w, req),
                 },
             },
@@ -330,6 +352,10 @@ fn sid(s: SettleId) -> Value {
 fn pref(w: &World, p: PersonId) -> Value {
     if p.is_none() {
         return Value::Null;
+    }
+    if p.ix() >= w.persons.len() {
+        // the traveller, the shrine's god, heaven, a nameless traveller: figures, not records
+        return json!({ "id": p.0, "name": n::person_ref(w, p, RefStyle::Trade, w.day), "alive": true, "figure": true });
     }
     let x = w.p(p);
     json!({ "id": p.0, "name": n::full_name(w, p), "alive": x.died.is_none() })
@@ -917,6 +943,8 @@ fn cmd_wait(w: &mut World, req: &Value) -> Result<Value, String> {
     let from = w.day;
     let here = w.player.loc;
     w.step(days);
+    w.player.slot = 0;
+    w.player.conv = None;
     let (news, omitted) = cap_news(scene::news_between(w, here, from, w.day));
     Ok(json!({ "day": w.day, "date": n::date_text(w.day), "settlement": here.0, "name": n::sname(w, here), "news": news, "omitted": omitted }))
 }
@@ -940,6 +968,7 @@ fn cmd_travel(w: &mut World, req: &Value) -> Result<Value, String> {
     w.player.travelling = None;
     w.player.loc = to;
     w.player.arrived = w.day;
+    mage::arrive(w, to, from);
     let road = scene::road_notes(w, from, to, left);
     Ok(json!({
         "from": from.0,
@@ -982,4 +1011,279 @@ mod tests {
             assert!(v["error"].is_string());
         }
     }
+}
+
+// ----- the mage ------------------------------------------------------------------------------------
+
+fn working_json(c: &Comp) -> Value {
+    json!({
+        "op": magic::OPS[c.op as usize].0,
+        "quantity": magic::qkey(c.quantity),
+        "scope": magic::SCOPES[c.scope as usize].0,
+        "duration": magic::DURATIONS[c.duration as usize].0,
+        "power": c.power,
+        "share": c.share,
+        "words": magic::comp_words(c),
+    })
+}
+
+fn key_arg(v: &Value, key: &str, f: fn(&str) -> Option<u8>, all: &[&str]) -> Result<u8, String> {
+    match v.get(key) {
+        Some(Value::String(s)) => f(s).ok_or_else(|| format!("unknown {key} \"{s}\" (one of {})", all.join(", "))),
+        Some(Value::Number(x)) => x.as_u64().filter(|&x| (x as usize) < all.len()).map(|x| x as u8).ok_or_else(|| format!("{key} out of range")),
+        _ => Err(format!("working needs \"{key}\"")),
+    }
+}
+
+/// A working from JSON: an object of keys, or the name of a saved one.
+fn working_arg(w: &World, req: &Value) -> Result<Comp, String> {
+    let v = req.get("working").ok_or("request needs \"working\"")?;
+    if let Some(name) = v.as_str() {
+        return w.player.grimoire.iter().find(|s| s.name == name).map(|s| s.comp).ok_or_else(|| format!("no working named \"{name}\" in the grimoire"));
+    }
+    let keys = |t: &[(&'static str, &'static str)]| t.iter().map(|x| x.0).collect::<Vec<_>>();
+    let op = key_arg(v, "op", magic::op_by_key, &keys(&magic::OPS))?;
+    let quantity = key_arg(v, "quantity", magic::q_by_key, &keys(&magic::QUANTITIES))?;
+    let scope = key_arg(v, "scope", magic::scope_by_key, &keys(&magic::SCOPES))?;
+    let durs: Vec<&str> = magic::DURATIONS.iter().map(|x| x.0).collect();
+    let duration = key_arg(v, "duration", magic::dur_by_key, &durs)?;
+    let power = match v.get("power") {
+        None => 2,
+        Some(Value::String(s)) => magic::power_by_key(s).ok_or("power: faint, firm or overwhelming")?,
+        Some(x) => x.as_u64().filter(|p| (1..=3).contains(p)).ok_or("power must be 1..=3")? as u8,
+    };
+    let share = match v.get("share") {
+        None => 0,
+        Some(x) => x.as_u64().filter(|s| *s <= 100).ok_or("share must be 0..=100 (percent; 0 = all)")? as u8,
+    };
+    Ok(Comp { op, quantity, scope, duration, power, share })
+}
+
+fn args_arg(w: &World, req: &Value) -> Result<Args, String> {
+    let p = |k: &str| -> Result<PersonId, String> {
+        match opt_int(req, k)? {
+            Some(v) => person_arg(w, v),
+            None => Ok(PersonId::NONE),
+        }
+    };
+    let props = match req.get("props") {
+        None => None,
+        Some(Value::Array(a)) if a.len() >= 7 => {
+            let mut x = [0u8; 8];
+            for (i, v) in a.iter().take(7).enumerate() {
+                x[i] = v.as_u64().filter(|&n| n <= 100).ok_or("props are 0..=100")? as u8;
+            }
+            Some(x)
+        }
+        Some(Value::Object(o)) => {
+            let mut x = [0u8; 8];
+            for (i, k) in ["density", "hardness", "lustre", "colour", "melting", "corrosion", "workability"].iter().enumerate() {
+                x[i] = o.get(*k).and_then(Value::as_u64).filter(|&n| n <= 100).ok_or_else(|| format!("props.{k} (0..=100) missing"))? as u8;
+            }
+            Some(x)
+        }
+        _ => return Err("props: an object {density, hardness, lustre, colour, melting, corrosion, workability} or an array of seven".to_string()),
+    };
+    Ok(Args { target: p("target")?, source: p("source")?, props })
+}
+
+fn how_arg(req: &Value) -> Result<How, String> {
+    let venue = match req.get("venue").and_then(Value::as_str) {
+        None => 0,
+        Some(k) => magic::venue_by_key(k).ok_or_else(|| format!("unknown venue \"{k}\" (one of {})", magic::VENUES.iter().map(|v| v.0).collect::<Vec<_>>().join(", ")))?,
+    };
+    let slot = match req.get("slot").and_then(Value::as_str) {
+        None => 1,
+        Some(k) => mage::slot_from_key(k).ok_or("slot: morning, midday, evening or night")?,
+    };
+    Ok(How { venue, slot, send_away: req.get("send_away").and_then(Value::as_bool).unwrap_or(false), proxy: req.get("proxy").and_then(Value::as_bool).unwrap_or(false) })
+}
+
+fn effects_json(w: &World, e: &magic::Effects) -> Value {
+    json!({ "text": magic::effect_text(w, e), "lives": e.lives, "deaths": e.deaths, "averted": e.averted, "harm": e.harm, "perceived": (["no_one", "the_one", "the_house", "the_place"][e.perceived.min(3) as usize]) })
+}
+
+const SENSES: [&str; 4] = ["should_hold", "unsure", "nothing_to_act_on", "short_of_mana"];
+
+fn sense_text(s: u8) -> &'static str {
+    match s {
+        0 => "これまでどおりなら、効くはずだ。",
+        1 => "効くかどうかは、試してみなければ分からない。",
+        2 => "ここには、それの向かう先がない。",
+        _ => "身の内と土地の気を合わせても、足りないかもしれない。",
+    }
+}
+
+fn mana_words(x: i32) -> &'static str {
+    match x {
+        0 => "まったく要らない",
+        1..=1499 => "わずかで足りる",
+        1500..=7999 => "いくらか要る",
+        8000..=29999 => "かなり要る",
+        30000..=79999 => "ごっそり要る",
+        _ => "とてつもなく要る",
+    }
+}
+
+fn cmd_compose(w: &World, req: &Value) -> Result<Value, String> {
+    let c = working_arg(w, req)?;
+    let a = args_arg(w, req)?;
+    let how = how_arg(req)?;
+    let x = magic::expect(w, &c, &a);
+    let seen_by = x.effects.as_ref().map(|e| mage::witnesses(w, &c, if e.anchor.is_some() { e.anchor } else { a.target }, &how, e.perceived, 0)).unwrap_or_default();
+    let adults = seen_by.iter().filter(|&&q| w.p(q).age_on(w.day) >= 16).count();
+    Ok(json!({
+        "working": working_json(&c),
+        "expectation": {
+            "sense": SENSES[x.sense.min(3) as usize],
+            "text": sense_text(x.sense),
+            "cost": x.cost,
+            "cost_words": mana_words(x.cost),
+            "from_self": x.from_self,
+            "from_land": x.from_land,
+        },
+        "effect": x.effects.as_ref().map(|e| effects_json(w, e)),
+        "would_be_seen_by": { "count": seen_by.len(), "adults": adults, "people": prefs(w, &seen_by) },
+        "note": "the mage's own expectation, from their theory; it can be wrong",
+    }))
+}
+
+fn cmd_cast(w: &mut World, req: &Value) -> Result<Value, String> {
+    let c = working_arg(w, req)?;
+    let a = args_arg(w, req)?;
+    let how = how_arg(req)?;
+    let r = magic::cast(w, c, a, how)?;
+    let ob = w.player.notebook.last().cloned().ok_or("no observation")?;
+    let ev = &w.log.events[r.event.ix()];
+    Ok(json!({
+        "working": working_json(&c),
+        "outcome": r.outcome.key(),
+        "seen": magic::outcome_text(w, &ob),
+        "event": r.event.0,
+        "chronicle": n::render_event(w, ev),
+        "witnesses": prefs(w, &ev.witnesses),
+        "drawn": r.drawn,
+        "land_drawn": r.land_drawn,
+        "notebook": magic::observation_text(w, &ob),
+        "mana": { "self": w.player.mana, "self_words": magic::self_words(w), "land": w.s(w.player.loc).mana, "land_words": magic::land_words(w, w.player.loc) },
+        "day": w.day,
+    }))
+}
+
+fn cmd_magic(w: &World, req: &Value) -> Result<Value, String> {
+    let omni = req.get("omniscient").and_then(Value::as_bool).unwrap_or(false);
+    let here = w.player.loc;
+    let list = |t: &[(&'static str, &'static str)]| t.iter().map(|x| json!({ "key": x.0, "name": x.1 })).collect::<Vec<_>>();
+    let made: Vec<Value> = w.substances.iter().enumerate().filter(|(_, s)| s.made.is_some()).map(|(i, s)| json!({ "id": i, "name": s.name, "words": magic::substance_words(s), "price": s.price, "event": s.made.0 })).collect();
+    let mut out = json!({
+        "mana": { "self": w.player.mana, "max": w.player.mana_max, "self_words": magic::self_words(w), "land": w.s(here).mana, "land_base": w.s(here).mana_base, "land_words": magic::land_words(w, here) },
+        "ops": list(&magic::OPS),
+        "quantities": list(&magic::QUANTITIES),
+        "scopes": list(&magic::SCOPES),
+        "durations": magic::DURATIONS.iter().map(|x| json!({ "key": x.0, "name": x.1, "days": x.2 })).collect::<Vec<_>>(),
+        "powers": list(&magic::POWERS),
+        "venues": list(&magic::VENUES),
+        "insights": w.player.insights.iter().rev().take(10).map(|i| json!({ "day": i.day, "text": magic::insight_text(w, i) })).collect::<Vec<_>>(),
+        "substances_made": made,
+        "dispensations": w.player.dispensations.iter().filter(|d| d.state == 1).count(),
+        "folk_here": magic::folk_here(w).iter().map(|&(i, k)| json!({ "key": magic::FOLK[i].key, "name": magic::FOLK[i].name, "keeper": pref(w, k) })).collect::<Vec<_>>(),
+    });
+    if omni {
+        let g = &w.player.grasp;
+        let topics: Vec<Value> = (0..magic::QN as u8).chain(10..16).chain([magic::T_SCALE, magic::T_PRECISION]).map(|t| json!({ "topic": magic::topic_key(t), "level": magic::grasp_of(g, t) })).collect();
+        out["omniscient"] = json!({ "grasp": topics, "anomaly": magic::anomaly(w).map(|s| s.0), "theory_season": w.player.theory.season, "actual_season": w.laws.global.season });
+    }
+    Ok(out)
+}
+
+fn cmd_grimoire(w: &World) -> Result<Value, String> {
+    let rows: Vec<Value> = w.player.grimoire.iter().map(|s| json!({ "name": s.name, "working": working_json(&s.comp), "origin": magic::origin_text(w, s), "event": if s.event.is_some() { json!(s.event.0) } else { Value::Null } })).collect();
+    Ok(json!({ "grimoire": rows }))
+}
+
+fn cmd_notebook(w: &World, req: &Value) -> Result<Value, String> {
+    let omni = req.get("omniscient").and_then(Value::as_bool).unwrap_or(false);
+    let limit = opt_int(req, "limit")?.unwrap_or(30).clamp(1, 400) as usize;
+    let nb = &w.player.notebook;
+    let rows: Vec<Value> = nb.iter().rev().take(limit).map(|o| {
+        let mut r = json!({ "day": o.day, "date": n::date_text(o.day), "kind": (["working", "study", "experiment", "folk"][o.kind.min(3) as usize]), "text": magic::observation_text(w, o) });
+        if o.kind == 0 {
+            r["working"] = working_json(&o.comp);
+            r["outcome"] = json!(magic::Outcome::from_code(o.outcome as i32).key());
+            r["expected"] = json!(SENSES[o.expected.min(3) as usize]);
+        }
+        if omni {
+            r["truth"] = json!(magic::CAUSE_KEYS.get(o.truth as usize).copied().unwrap_or("held"));
+        }
+        r
+    }).collect();
+    Ok(json!({ "total": nb.len(), "entries": rows }))
+}
+
+fn cmd_study(w: &mut World, req: &Value) -> Result<Value, String> {
+    let t = req.get("topic").or_else(|| req.get("question")).and_then(Value::as_str).ok_or("study needs \"topic\" (a quantity, an operation, \"scale\" or \"precision\")")?;
+    let topic = magic::topic_by_key(t).ok_or_else(|| format!("unknown topic \"{t}\""))?;
+    let days = opt_int(req, "days")?.unwrap_or(7) as i32;
+    let from = w.day;
+    let here = w.player.loc;
+    let r = magic::study(w, topic, days)?;
+    let obs: Vec<String> = r.observations.iter().filter_map(|&i| w.player.notebook.get(i)).map(|o| magic::observation_text(w, o)).collect();
+    let (news, omitted) = cap_news(scene::news_between(w, here, from, w.day));
+    Ok(json!({ "topic": t, "days": r.days, "day": w.day, "date": n::date_text(w.day), "observations": obs, "news": news, "omitted": omitted }))
+}
+
+fn cmd_analyse(w: &mut World, req: &Value) -> Result<Value, String> {
+    match req.get("working").and_then(Value::as_str) {
+        None => Ok(json!({ "here": magic::folk_here(w).iter().map(|&(i, k)| json!({ "key": magic::FOLK[i].key, "name": magic::FOLK[i].name, "form": magic::FOLK[i].form, "keeper": pref(w, k) })).collect::<Vec<_>>() })),
+        Some(k) => {
+            let (i, keeper, ev) = magic::analyse(w, k)?;
+            let f = &magic::FOLK[i];
+            let saved = w.player.grimoire.iter().find(|s| s.name == f.name).cloned().ok_or("not saved")?;
+            Ok(json!({ "name": f.name, "keeper": pref(w, keeper), "form": f.form, "core": f.core, "working": working_json(&magic::folk_comp(f)), "origin": magic::origin_text(w, &saved), "event": ev.0, "day": w.day }))
+        }
+    }
+}
+
+fn cmd_save_working(w: &mut World, req: &Value) -> Result<Value, String> {
+    let name = req.get("name").and_then(Value::as_str).ok_or("needs \"name\"")?.to_string();
+    let c = working_arg(w, req)?;
+    magic::save(w, &name, c)?;
+    Ok(json!({ "name": name, "working": working_json(&c) }))
+}
+
+fn cmd_persona(w: &mut World, req: &Value) -> Result<Value, String> {
+    if let Some(name) = req.get("name").and_then(Value::as_str) {
+        let trade = match req.get("trade").and_then(Value::as_str) {
+            None => mage::persona(w).trade,
+            Some(t) => mage::TRADES.iter().position(|x| x.0 == t).ok_or_else(|| format!("unknown trade (one of {})", mage::TRADES.iter().map(|x| x.0).collect::<Vec<_>>().join(", ")))? as u8,
+        };
+        mage::set_persona(w, name, trade)?;
+    }
+    let p = mage::persona(w);
+    Ok(json!({ "name": p.name, "trade": mage::TRADES[p.trade as usize].0, "trade_name": mage::trade_name(p.trade), "label": mage::persona_label(w, w.player.persona), "trades": mage::TRADES.iter().map(|x| json!({ "key": x.0, "name": x.1 })).collect::<Vec<_>>() }))
+}
+
+fn said_json(w: &World, s: &talk::Said) -> Value {
+    json!({
+        "scene": s.scene,
+        "beat": s.beat,
+        "speaker": pref(w, PersonId(s.speaker)),
+        "lines": s.lines,
+        "choices": s.choices.iter().map(|c| json!({ "key": c.0, "text": c.1 })).collect::<Vec<_>>(),
+        "offer": s.offer.as_ref().map(working_json),
+        "watch": s.watch,
+        "ended": s.ended,
+    })
+}
+
+fn cmd_talk(w: &mut World, req: &Value) -> Result<Value, String> {
+    let p = person_arg(w, need_int(req, "person")?)?;
+    let s = talk::talk(w, p)?;
+    Ok(said_json(w, &s))
+}
+
+fn cmd_say(w: &mut World, req: &Value) -> Result<Value, String> {
+    let k = req.get("choice").and_then(Value::as_str).ok_or("say needs \"choice\"")?;
+    let s = talk::say(w, k)?;
+    Ok(said_json(w, &s))
 }

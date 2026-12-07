@@ -2714,3 +2714,117 @@ pub fn insight_text(w: &World, i: &Insight) -> String {
         _ => format!("{}のことを、しばらく見ていた。", qname(i.quantity)),
     }
 }
+
+// ----- what a working would do, in words -------------------------------------------------------------
+
+fn weather_word(x: Weather) -> &'static str {
+    match x {
+        Weather::Good => "よく実る空",
+        Weather::Normal => "並の空",
+        Weather::Poor => "実りの薄い空",
+        Weather::Drought => "日照り",
+        Weather::LongRain => "長雨",
+        Weather::Flood => "出水",
+        Weather::Blight => "麦の病",
+        Weather::Frost => "遅霜",
+        Weather::Hail => "雹",
+    }
+}
+
+/// The expected effect of a working, as the mage pictures it (one sentence per kind of change).
+pub fn effect_text(w: &World, e: &Effects) -> String {
+    let day = w.day;
+    let who = |p: PersonId| crate::narrate::person_ref(w, p, crate::narrate::RefStyle::Trade, day);
+    let pl = |s: SettleId| crate::narrate::sname(w, s);
+    let head = |h: HouseId| who(w.h(h).head);
+    let mut out: Vec<String> = Vec::new();
+    let count = |f: &dyn Fn(&Change) -> bool| e.changes.iter().filter(|c| f(c)).count();
+    let mut said: Vec<&'static str> = Vec::new();
+    for c in &e.changes {
+        let (key, text): (&'static str, String) = match c {
+            Change::Weather { s, to } => ("w", format!("{}の今年の空が{}に変わる", pl(*s), weather_word(*to))),
+            Change::HoldWeather { s, to, until_year } => ("hw", format!("{}では{}年先まで{}が続く", pl(*s), crate::narrate::kanji((until_year - year_of(day)).max(1)), weather_word(*to))),
+            Change::Fertility { s, by } => ("fe", format!("{}の土が{}", pl(*s), if *by > 0 { "肥える" } else { "痩せる" })),
+            Change::PlotsMax { s, by } => ("pm", format!("{}の拓ける土地が{}", pl(*s), if *by > 0 { "広がる" } else { "狭まる" })),
+            Change::Food { s, by } => ("fo", format!("{}の蔵の麦が{}", pl(*s), if *by > 0 { "増える" } else { "減る" })),
+            Change::Fire { h, deaths, .. } => {
+                let n = count(&|c| matches!(c, Change::Fire { .. }));
+                let d: usize = e.changes.iter().map(|c| if let Change::Fire { deaths, .. } = c { deaths.len() } else { 0 }).sum();
+                let tail = if d > 0 { format!("、{}人が焼け死ぬ", crate::narrate::kanji(d as i32)) } else { String::new() };
+                let _ = deaths;
+                ("fi", if n == 1 { format!("{}の家が燃える{tail}", head(*h)) } else { format!("{}軒の家が燃える{tail}", crate::narrate::kanji(n as i32)) })
+            }
+            Change::Quench { fire } => ("qu", format!("燃えている{}の家の火が鎮まる", who(w.log.events[fire.ix()].actor))),
+            Change::Ward { s, until } => ("wa", format!("{}では{}日のあいだ火事が出ない", pl(*s), crate::narrate::kanji(until - day))),
+            Change::Mild { s, .. } => ("mi", format!("{}の寒さがゆるむ", pl(*s))),
+            Change::Winter { s, .. } => ("wi", format!("{}に季節外れの寒さが居すわる", pl(*s))),
+            Change::Illness { p, outcome, .. } => {
+                let n = count(&|c| matches!(c, Change::Illness { .. }));
+                let fatal = *outcome == Outcome2::Die;
+                ("il", if n == 1 { format!("{}が{}病に倒れる", who(*p), if fatal { "命取りの" } else { "" }) } else { format!("{}人が病に倒れる", crate::narrate::kanji(n as i32)) })
+            }
+            Change::Heal { p, kind } => {
+                let n = count(&|c| matches!(c, Change::Heal { .. }));
+                if n > 1 {
+                    ("he", format!("{}人の病や弱りが癒える", crate::narrate::kanji(n as i32)))
+                } else {
+                    ("he", match kind {
+                        3 => format!("お産で死ぬはずだった{}が助かる", who(*p)),
+                        2 => format!("{}の弱りが抜ける", who(*p)),
+                        0 => format!("{}の熱が下がる", who(*p)),
+                        _ => format!("{}の病が癒える", who(*p)),
+                    })
+                }
+            }
+            Change::Postpone { p, days } => ("po", format!("{}の終わりが{}日先へ延びる", who(*p), crate::narrate::kanji(*days))),
+            Change::Weaken { p, failing } => ("we", format!("{}が{}", who(*p), if *failing { "衰えはじめる" } else { "弱る" })),
+            Change::Kill { p, .. } => {
+                let n = count(&|c| matches!(c, Change::Kill { .. }));
+                ("ki", if n == 1 { format!("{}が死ぬ", who(*p)) } else { format!("{}人が死ぬ", crate::narrate::kanji(n as i32)) })
+            }
+            Change::Plague { s } => ("pl", format!("{}に流行り病が入る", pl(*s))),
+            Change::PlagueEnd { s, avert } => ("pe", format!("{}の流行り病が去る{}", pl(*s), if *avert { "。死ぬはずだった者も助かる" } else { "" })),
+            Change::PlagueSoften { s } => ("ps", format!("{}の流行り病で、死ぬ者がいなくなる", pl(*s))),
+            Change::Immune { s, until } => ("im", format!("{}では{}日のあいだ流行り病が入らない", pl(*s), crate::narrate::kanji(until - day))),
+            Change::MoveIllness { from, to } => ("mv", format!("{}の病が{}へ移る", who(*from), who(*to))),
+            Change::Wealth { h, by } => {
+                let n = count(&|c| matches!(c, Change::Wealth { .. }));
+                ("we2", if n <= 2 { format!("{}の家の財が{}", head(*h), if *by > 0 { "増える" } else { "減る" }) } else { format!("{}軒の家の財が{}", crate::narrate::kanji(n as i32), if *by > 0 { "増える" } else { "減る" }) })
+            }
+            Change::Substance { h, props, qty } => {
+                let nov = novelty(w, props);
+                let s = Substance { name: String::new(), props: *props, made: EventId::NONE, place: SettleId::NONE, price: 0, worked: 0, steps: 0 };
+                ("su", if nov > 40 { format!("{}の家に、この世にまだない{}が{}かけ生まれる", head(*h), substance_words(&s), crate::narrate::kanji(*qty)) } else { format!("{}の家に{}が生まれる", head(*h), substance_words(&s)) })
+            }
+            Change::Forget { p } => ("fg", format!("{}があなたのことを忘れる", who(*p))),
+            Change::ForgetPlace { s } => ("fp", format!("{}の人々があなたのことを忘れる", pl(*s))),
+            Change::Remember { p } => ("re", format!("{}が忘れていたことを思い出す", who(*p))),
+            Change::LoreStrength { s, .. } => ("ls", format!("{}で語られるあなたの話が、長く残る", pl(*s))),
+            Change::LoreCredit { s } => ("lc", format!("{}では、あなたの行いが祠の神さまの仕業として語られる", pl(*s))),
+            Change::Dream { p } => ("dr", format!("{}は、見たことを夢だと思うようになる", who(*p))),
+            Change::MemoMove { from, to } => ("mm", format!("{}の覚えていることが、{}のものになる", who(*from), who(*to))),
+            Change::Regard { p, by } => ("rg", format!("{}があなたを{}", who(*p), if *by > 0 { "好ましく思う" } else { "疎ましく思う" })),
+            Change::Calm { p, .. } => ("ca", format!("{}の胸のわだかまりが薄れる", who(*p))),
+            Change::Invert { p } => ("in", format!("{}のあなたへの思いが裏返る", who(*p))),
+            Change::LandMana { s, by } => ("lm", format!("{}の土地の気が{}", pl(*s), if *by > 0 { "満ちる" } else { "抜ける" })),
+            Change::SelfMana { .. } => ("sm", "土地の気を身の内に集める".to_string()),
+            Change::Steady { s } => ("st", format!("{}の土地の気が落ち着く", pl(*s))),
+            Change::Law { s, .. } => ("la", format!("{}で、術の重さが変わる", pl(*s))),
+            Change::Insight { .. } => ("is", "何かが分かる".to_string()),
+        };
+        if said.contains(&key) && !matches!(key, "w" | "hw" | "fo" | "pe") {
+            continue;
+        }
+        said.push(key);
+        if !out.contains(&text) {
+            out.push(text);
+        }
+        if out.len() >= 5 {
+            break;
+        }
+    }
+    if out.is_empty() {
+        return "何も起こらない。".to_string();
+    }
+    format!("{}。", out.join("。"))
+}
