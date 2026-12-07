@@ -279,6 +279,14 @@ pub fn new_year(w: &mut World) {
                 weather = Weather::Blight;
             }
         }
+        // a working held last year's sky over this place
+        if let Some((held, until)) = w.s(s).held_weather {
+            if year <= until {
+                weather = held;
+            } else {
+                w.sm(s).held_weather = None;
+            }
+        }
         let start = w.day;
         let shows = match weather {
             Weather::Drought => Some(150 + dis.below(28) as i32),
@@ -628,6 +636,10 @@ pub fn fill_vacancies(w: &mut World, s: SettleId, force: bool) {
 
 /// This year's bad weather becomes public.
 pub fn weather_shows(w: &mut World, s: SettleId) {
+    // already shown this year (a working brought it on early)
+    if w.log.get(w.s(s).weather_event).map_or(false, |e| year_of(e.day) == year_of(w.day)) {
+        return;
+    }
     let kind = match w.s(s).weather {
         Weather::Drought => EventKind::Drought,
         Weather::LongRain => EventKind::LongRain,
@@ -643,6 +655,9 @@ pub fn weather_shows(w: &mut World, s: SettleId) {
 }
 
 pub fn winter_bites(w: &mut World, s: SettleId) {
+    if w.s(s).mild_until >= w.day {
+        return;
+    }
     let ev = w.ev(EventKind::HardWinter, s).sig(3).reason(Reason::Weather);
     let id = w.commit(ev);
     let until = year_start(year_of(w.day) + 1) + 24;
@@ -653,6 +668,9 @@ pub fn winter_bites(w: &mut World, s: SettleId) {
 
 /// A house burns: most of its goods are lost.
 pub fn fire(w: &mut World, s: SettleId) {
+    if w.s(s).ward_until >= w.day {
+        return;
+    }
     let hs = &w.s(s).households;
     if hs.is_empty() {
         return;

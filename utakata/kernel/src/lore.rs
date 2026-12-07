@@ -441,6 +441,9 @@ pub fn knows(w: &World, p: PersonId, e: EventId) -> bool {
         return false;
     }
     let x = w.p(p);
+    if x.forgot.contains(&e) {
+        return false;
+    }
     if ev.people().any(|q| q == p) || ev.witnesses.contains(&p) || x.beliefs.iter().any(|b| b.event == e) {
         return true;
     }

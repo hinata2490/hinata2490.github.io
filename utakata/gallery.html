@@ -26,6 +26,8 @@
 <div id="controls"><label><input type="checkbox" id="anim"> 動かす (tick)</label></div>
 
 <section id="hero"><h2>(f) hero — 1600 × 900</h2><div class="grid" id="g-hero"></div></section>
+<section id="street"><h2>(g) street — standing in the village (same place as the hero)</h2><div class="grid g2" id="g-street"></div></section>
+<section id="threshold"><h2>(h) threshold — the house that lets you in</h2><div class="grid g2" id="g-threshold"></div></section>
 <section id="seasons"><h2>(a) one village — 4 seasons × 4 hours</h2><div class="grid g4" id="g-seasons"></div></section>
 <section id="terrains"><h2>(b) six terrains, autumn dusk</h2><div class="grid g3" id="g-terrains"></div></section>
 <section id="weather"><h2>(c) weather</h2><div class="grid g4" id="g-weather"></div></section>
@@ -52,6 +54,19 @@
   function P(o) { var r = {}; for (var k in base) r[k] = base[k]; for (var k2 in o) r[k2] = o[k2]; return r; }
 
   add('g-hero', 1600, 900, { seed: 90211, terrain: 'river', kind: 'village', households: 120, season: 'autumn', month: 9, day: 14, time: 'dusk', weather: 'clear', star: true }, 'river village, autumn dusk, the star');
+
+  var V = { seed: 90211, terrain: 'river', kind: 'village', households: 120 };
+  function Q(o) { var r = {}; for (var k in V) r[k] = V[k]; for (var k2 in o) r[k2] = o[k2]; return r; }
+  add('g-street', 800, 450, Q({ shot: 'street', season: 'spring', month: 3, time: 'day', weather: 'clear' }), 'street · spring day');
+  add('g-street', 800, 450, Q({ shot: 'street', season: 'summer', month: 6, time: 'night', weather: 'clear', fireflies: true, star: true }), 'street · summer night, fireflies');
+  add('g-street', 800, 450, Q({ shot: 'street', season: 'autumn', month: 9, time: 'dusk', weather: 'clear', festival: true, star: true }), 'street · autumn dusk, festival');
+  add('g-street', 800, 450, Q({ shot: 'street', season: 'winter', month: 12, time: 'dusk', weather: 'snow' }), 'street · winter snow, dusk');
+  add('g-street', 800, 450, { seed: 5555, terrain: 'mountain', kind: 'town', households: 240, shot: 'street', season: 'autumn', month: 10, time: 'day', weather: 'clear' }, 'street · mountain town, autumn day');
+  add('g-street', 800, 450, { seed: 7716, terrain: 'coast', kind: 'hamlet', households: 30, shot: 'street', season: 'summer', month: 7, time: 'day', weather: 'rain' }, 'street · coast hamlet, summer rain');
+  add('g-threshold', 800, 450, Q({ shot: 'threshold', season: 'winter', month: 12, time: 'night', weather: 'snow', star: true }), 'threshold · winter night, snow');
+  add('g-threshold', 800, 450, Q({ shot: 'threshold', season: 'autumn', month: 10, time: 'dusk', weather: 'clear', star: true }), 'threshold · autumn dusk');
+  add('g-threshold', 800, 450, { seed: 5555, terrain: 'mountain', kind: 'village', households: 90, shot: 'threshold', season: 'spring', month: 3, time: 'dusk', weather: 'mist' }, 'threshold · mountain, spring dusk mist');
+  add('g-threshold', 800, 450, { seed: 4721, terrain: 'hill', kind: 'village', households: 90, shot: 'threshold', season: 'summer', month: 6, time: 'night', weather: 'clear', fireflies: true, star: true }, 'threshold · hill, summer night');
 
   var months = { spring: 3, summer: 6, autumn: 9, winter: 12 };
   ['spring', 'summer', 'autumn', 'winter'].forEach(function (s) {
