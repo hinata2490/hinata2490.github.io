@@ -83,6 +83,9 @@ body.weaving #figures, body.sheeted #figures, body.veiled #figures { display: no
 .figure.near .mark { background: #ffd58f; animation: breathe 2.6s ease-in-out infinite; }
 .figure.near .near-line { max-height: 3em; opacity: .9; }
 .figure.near:hover .near-line { display: none; }
+.figure.door { padding: 2px 8px; }
+.figure.door .who { font-size: .74em; color: rgba(255, 226, 178, .72); letter-spacing: .1em; }
+.figure.door:hover .who { color: #ffe2b2; }
 @keyframes breathe { 0%, 100% { box-shadow: 0 0 8px 2px rgba(255, 213, 143, .35); } 50% { box-shadow: 0 0 18px 7px rgba(255, 213, 143, .55); } }
 
 /* ───────── 読むところ */
@@ -125,7 +128,15 @@ body.weaving #figures, body.sheeted #figures, body.veiled #figures { display: no
 .passage .speaker { font-size: .78em; letter-spacing: .3em; color: var(--gold); margin-bottom: .8em; }
 .passage .speaker::before { content: ""; display: inline-block; width: 1.4em; height: 1px; background: var(--gold); opacity: .6; vertical-align: middle; margin-right: .8em; }
 .passage .spoken { color: #f3ede1; }
-.passage .you { color: var(--gold); opacity: .85; padding-left: 1em; font-size: .95em; }
+.passage .speaker-head { margin-bottom: 1em; }
+.passage .speaker-head .speaker { margin-bottom: .25em; font-size: .86em; }
+.passage .speaker-sub { font-size: .76em; letter-spacing: .14em; color: var(--ink-mute); padding-left: 2.2em; }
+.passage .speaker.again { margin: 1.1em 0 .5em; font-size: .72em; opacity: .8; }
+.passage .you {
+  color: #d9c79c; font-size: .95em; margin: .2em 0 .2em 1.2em; padding: .15em 0 .15em .9em;
+  border-left: 1px solid rgba(216, 195, 147, .45);
+}
+.passage .you-tag { display: block; font-size: .7em; letter-spacing: .35em; color: var(--ink-mute); margin-bottom: .1em; }
 .passage .told { color: #efe2c4; border-left: 1px solid rgba(216, 195, 147, .35); padding-left: 1em; }
 .passage .gone { color: var(--ink-soft); }
 .passage .offer { color: #f1e3bf; }
