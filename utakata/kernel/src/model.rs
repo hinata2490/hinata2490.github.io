@@ -396,6 +396,10 @@ impl From<LoreRow> for Lore {
     }
 }
 
+fn eid_is_none(e: &EventId) -> bool {
+    e.is_none()
+}
+
 fn id_is_none(p: &PersonId) -> bool {
     p.is_none()
 }
@@ -455,6 +459,81 @@ pub struct Person {
     /// Word of kin elsewhere, not yet common knowledge at home (a few, newest last).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beliefs: Vec<Belief>,
+    /// What this person remembers of the travelling mage (only for those who met them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memo: Option<Box<Memo>>,
+}
+
+/// What one person remembers of the player: the face, the name they were
+/// given, what they saw. People remember the persona, not the truth.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Memo {
+    /// First and last day they spoke with or saw the traveller.
+    pub first: Day,
+    pub last: Day,
+    /// The persona (index into `Player::personas`) they last knew the traveller as.
+    pub persona: u8,
+    /// Whether they were told that persona's name.
+    pub named: bool,
+    /// Days on which they met.
+    pub meetings: u8,
+    /// The player's deeds they saw done (event ids, at most four).
+    pub saw: Vec<EventId>,
+    /// -100..=100: what they think of the traveller.
+    pub regard: i8,
+    /// 0..=100: wonder at what the traveller can do.
+    pub awe: u8,
+    /// 0..=100: fear of it (the traditional call it witchcraft).
+    pub fear: u8,
+    /// The traveller let them glimpse the truth.
+    pub secret: bool,
+    /// Day they recognised the unchanged face (0: never).
+    pub recognized: Day,
+    /// A promise the traveller made them (the `Promised` event), or `NONE`.
+    pub promise: EventId,
+}
+
+impl Memo {
+    pub fn new(day: Day, persona: u8) -> Memo {
+        Memo { first: day, last: day, persona, named: false, meetings: 0, saw: Vec::new(), regard: 0, awe: 0, fear: 0, secret: false, recognized: 0, promise: EventId::NONE }
+    }
+}
+
+/// A name and a trade the player gives on a visit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Persona {
+    pub name: String,
+    /// Index into `mage::TRADES`.
+    pub trade: u8,
+    /// Day it was first used.
+    pub since: Day,
+}
+
+/// One stay of the player in a settlement (`to == 0` while it lasts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stay {
+    pub place: SettleId,
+    pub from: Day,
+    pub to: Day,
+    pub persona: u8,
+}
+
+/// The conversation in progress.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conv {
+    pub person: PersonId,
+    pub scene: String,
+    pub beat: String,
+    pub day: Day,
+    /// Other people the scene has cast (role name, person).
+    pub roles: Vec<(String, PersonId)>,
+}
+
+/// An annual remembrance day founded by a deed that entered lore strongly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feast {
+    pub event: EventId,
+    pub founded: Day,
 }
 
 impl Person {
@@ -484,6 +563,9 @@ pub struct Household {
     pub craft: Option<Occupation>,
     pub founded: Day,
     pub dissolved: Option<Day>,
+    /// Deeds of the travelling mage done for this house: a family story (event ids).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tales: Vec<EventId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -594,6 +676,12 @@ pub struct Settlement {
     pub closed_event: EventId,
     /// The `Famine` event of the present shortage (`NONE` otherwise).
     pub famine_event: EventId,
+    /// Remembrance days kept here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feasts: Vec<Feast>,
+    /// The last house fire here (event), so that someone present the same day can fight it.
+    #[serde(default, skip_serializing_if = "eid_is_none")]
+    pub fire_event: EventId,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -627,14 +715,44 @@ pub struct Travel {
     pub arrive_day: Day,
 }
 
-/// The mage's minimal presence: a place to stand.
+/// The mage: a place to stand, the names they give, what they know and have done.
+/// The player has no `Person` record: events name them as `mage::PLAYER`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Player {
     pub loc: SettleId,
     pub arrived: Day,
     pub travelling: Option<Travel>,
-    /// People the player has met (filled from M2 on).
+    /// People the player has met (ascending ids).
     pub met: Vec<PersonId>,
+    #[serde(default)]
+    pub personas: Vec<Persona>,
+    /// The persona in use (index into `personas`).
+    #[serde(default)]
+    pub persona: u8,
+    /// Spells known (codes of `mage::Spell`).
+    #[serde(default)]
+    pub spells: Vec<u8>,
+    /// Where the player has stayed, oldest first.
+    #[serde(default)]
+    pub stays: Vec<Stay>,
+    /// Time of day as the player lives it: 0 morning, 1 midday, 2 evening, 3 night.
+    #[serde(default)]
+    pub slot: u8,
+    /// The player's deeds (event ids, ascending).
+    #[serde(default)]
+    pub deeds: Vec<EventId>,
+    #[serde(default)]
+    pub conv: Option<Conv>,
+    /// Scenes played: (scene id, the speaker, where, day).
+    #[serde(default)]
+    pub played: Vec<(String, PersonId, SettleId, Day)>,
+}
+
+impl Player {
+    /// Standing in `loc` from `day`, as nobody in particular.
+    pub fn at(loc: SettleId, day: Day) -> Player {
+        Player { loc, arrived: day, travelling: None, met: Vec::new(), personas: Vec::new(), persona: 0, spells: Vec::new(), stays: Vec::new(), slot: 0, deeds: Vec::new(), conv: None, played: Vec::new() }
+    }
 }
 
 /// A dated item of the queue: fated ends of arcs and the public calendar.

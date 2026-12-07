@@ -474,6 +474,15 @@ pub fn kind_key(k: EventKind) -> &'static str {
         RoadClosed => "road_closed",
         RoadReopened => "road_reopened",
         Famine => "famine",
+        Deed => "deed",
+        Recognized => "recognized",
+        Remembrance => "remembrance",
+        Promised => "promised",
+        SpellTaught => "spell_taught",
+        Suspected => "suspected",
+        Confided => "confided",
+        Credit => "credit",
+        Sojourn => "sojourn",
     }
 }
 

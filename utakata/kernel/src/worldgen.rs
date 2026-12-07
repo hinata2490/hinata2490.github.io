@@ -47,7 +47,7 @@ pub fn generate_with(seed: u64, preroll_years: i32) -> World {
         log: EventLog::default(),
         queue: BTreeMap::new(),
         phase: vec![Vec::new(); 6],
-        player: Player { loc: SettleId(0), arrived: 0, travelling: None, met: Vec::new() },
+        player: Player::at(SettleId(0), 0),
         tally: Default::default(),
     };
     lay_out(&mut w);
@@ -107,6 +107,8 @@ fn blank_settlement(id: SettleId, name: String, kind: SettleKind, x: i32, y: i32
         closed_until: -1,
         closed_event: EventId::NONE,
         famine_event: EventId::NONE,
+        feasts: Vec::new(),
+        fire_event: EventId::NONE,
     }
 }
 

@@ -55,6 +55,17 @@
 //! | RoadClosed             | -          | -            | -            | where the fever was heard of | -       |
 //! | RoadReopened           | -          | -            | -            | 1 = the fever never came in | days shut |
 //! | Famine                 | -          | -            | -            | days of shortage so far | -            |
+//! | Deed                   | PLAYER     | the one it was for / - | -  | spell code        | `mage::deed_b` packing ***|
+//! | Recognized             | recogniser | PLAYER       | -            | years since last seen | persona then   |
+//! | Remembrance            | -          | -            | -            | 1 = founded       | years since the deed |
+//! | Promised               | PLAYER     | the one promised | whom it concerns | spell code    | persona            |
+//! | SpellTaught            | teacher    | PLAYER       | -            | spell code        | persona            |
+//! | Suspected              | suspicious | PLAYER       | -            | 0 witchcraft, 1 a lie, 2 did nothing | deed or trouble event id / -1 |
+//! | Confided               | PLAYER     | the one told | -            | persona           | -                  |
+//! | Credit                 | claimant   | -            | -            | deed event id     | 1 took it, 0 gave it to the traveller |
+//! | Sojourn                | PLAYER     | -            | -            | persona           | from settlement / -1 |
+//!
+//! \*\*\* Deed `b`: persona << 16 | lives changed << 2 | death averted << 1 | done openly.
 //!
 //! \*\* Quarrel topics: 0 water, 1 a field boundary, 2 a debt, 3 straying animals,
 //! 4 gossip, 5 trade, 6 the running of a shared house, 7 an inheritance, 8 the terms of a wedding.
@@ -134,10 +145,20 @@ pub enum EventKind {
     RoadClosed,
     RoadReopened,
     Famine,
+    // ----- the mage (actor or patient `mage::PLAYER`) -----
+    Deed,
+    Recognized,
+    Remembrance,
+    Promised,
+    SpellTaught,
+    Suspected,
+    Confided,
+    Credit,
+    Sojourn,
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 55] = [
+    pub const ALL: [EventKind; 64] = [
         EventKind::Founder,
         EventKind::SettlementFounded,
         EventKind::Conceived,
@@ -193,6 +214,28 @@ impl EventKind {
         EventKind::RoadClosed,
         EventKind::RoadReopened,
         EventKind::Famine,
+        EventKind::Deed,
+        EventKind::Recognized,
+        EventKind::Remembrance,
+        EventKind::Promised,
+        EventKind::SpellTaught,
+        EventKind::Suspected,
+        EventKind::Confided,
+        EventKind::Credit,
+        EventKind::Sojourn,
+    ];
+
+    /// The kinds the travelling mage brought (they need the player to act).
+    pub const MAGE: [EventKind; 9] = [
+        EventKind::Deed,
+        EventKind::Recognized,
+        EventKind::Remembrance,
+        EventKind::Promised,
+        EventKind::SpellTaught,
+        EventKind::Suspected,
+        EventKind::Confided,
+        EventKind::Credit,
+        EventKind::Sojourn,
     ];
 
     /// The kinds M1b added (ties, carriers, the fever, famine).
@@ -259,10 +302,12 @@ pub enum Reason {
     Plague,
     /// By the regard in which one person held another.
     Favour,
+    /// The travelling mage's working.
+    Magic,
 }
 
 impl Reason {
-    pub const ALL: [Reason; 24] = [
+    pub const ALL: [Reason; 25] = [
         Reason::None,
         Reason::OldAge,
         Reason::Illness,
@@ -287,6 +332,7 @@ impl Reason {
         Reason::Feud,
         Reason::Plague,
         Reason::Favour,
+        Reason::Magic,
     ];
 }
 
