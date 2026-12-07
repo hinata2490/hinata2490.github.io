@@ -279,7 +279,7 @@ fn news_travels_with_carriers() {
             assert!(x.place as usize != s && x.place >= 0);
             let road = w.travel_days[s][x.place as usize] as i32;
             assert!(x.heard - x.day >= road.max(1), "news from {} heard after {} days (the road takes {road})", x.place, x.heard - x.day);
-            assert!(x.sig >= 3 && x.stage.is_some());
+            assert!(x.sig >= 2 && x.stage.is_some());
             assert!(via.from.id as usize != s);
             if let Some(c) = &via.person {
                 named += 1;
@@ -294,7 +294,7 @@ fn news_travels_with_carriers() {
         assert!(fresh.iter().all(|x| x.local || x.day < to));
     }
     println!("news from elsewhere in the last year, all settlements: {far} ({named} with a named carrier)");
-    assert!(far >= 20 && named * 10 >= far * 9, "{far} far news, {named} with a named carrier");
+    assert!(far >= 5 * w.settlements.len() && named * 10 >= far * 9, "{far} far news, {named} with a named carrier");
 }
 
 #[test]

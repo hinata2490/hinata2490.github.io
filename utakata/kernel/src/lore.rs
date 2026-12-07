@@ -29,6 +29,8 @@ pub const HEARSAY_FAR_CAP: usize = 6;
 pub const LEGEND_FAR_CAP: usize = 3;
 /// News older than this is no longer worth carrying.
 pub const FRESH_DAYS: i32 = 150;
+/// How long a place's small talk is worth carrying down the road.
+pub const GOSSIP_DAYS: i32 = 60;
 pub const HEARSAY_YEARS: i32 = 20;
 pub const LEGEND_YEARS: i32 = 60;
 /// `Settlement::last_kind` has one slot per event kind and one per cause of death.
@@ -442,7 +444,7 @@ pub fn knows(w: &World, p: PersonId, e: EventId) -> bool {
         // born later: only what is still told
         return w.s(x.home).lore.iter().any(|l| l.event == e && (l.strength >= 40 || x.age_on(w.day) >= 60));
     }
-    if x.present() && ev.people().any(|q| w.p(q).household == x.household && w.p(q).present()) {
+    if x.present() && ev.people().any(|q| w.present(q) && w.p(q).household == x.household) {
         return true;
     }
     // a death, a wedding or a birth is known to the whole place even when it is no chronicle line
@@ -482,6 +484,22 @@ pub fn deliver(w: &mut World, from: SettleId, to: SettleId, carrier: PersonId, a
         .collect();
     picks.sort_by_key(|l| (std::cmp::Reverse(l.strength), l.event));
     picks.truncate(5);
+    // ...and a little gossip: the freshest talk of the carrier's own place
+    // (a feud begun, a suit refused, a new smith) goes one road and no further
+    let mut gossip: Vec<Lore> = w
+        .s(from)
+        .lore
+        .iter()
+        .filter(|l| l.hops == 0 && l.learned <= as_of && as_of - l.learned <= GOSSIP_DAYS)
+        .filter(|l| {
+            let ev = &w.log.events[l.event.ix()];
+            ev.sig == 2 && ev.place == from && !w.s(to).lore.iter().any(|x| x.event == l.event)
+        })
+        .copied()
+        .collect();
+    gossip.sort_by_key(|l| (std::cmp::Reverse(l.strength), l.event));
+    gossip.truncate(2);
+    picks.extend(gossip);
     for l in picks {
         let ev = &w.log.events[l.event.ix()];
         let hops = l.hops + 1;
