@@ -59,6 +59,7 @@ pub fn generate_with(seed: u64, preroll_years: i32) -> World {
     }
     economy::new_year(&mut w); // year 0: weather, capacity
     w.step(preroll_years * 360);
+    crate::magic::seed_world(&mut w);
     crate::mage::place_player(&mut w);
     w
 }

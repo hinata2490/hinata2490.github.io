@@ -117,6 +117,10 @@
     var T = TIMES[p.time], L = LANDS[p.season], W = WEATHER_SKY[p.weather];
     var ink = {};
     ink.skyTop = hex(T.top); ink.skyMid = hex(T.mid); ink.skyLow = hex(T.low); ink.haze = hex(T.haze);
+    var dv = ((p.seed >>> 0) + p.day * 7 + p.month * 3) % 3;     // three kinds of evening
+    if (p.time === 'dusk' && dv === 1) { ink.skyLow = hex('#e48d7c'); ink.skyMid = hex('#56466f'); }
+    if (p.time === 'dusk' && dv === 2) { ink.skyLow = hex('#f0bd66'); ink.skyMid = hex('#6f5a74'); }
+    ink.duskKind = dv;
     ink.dark = hex(T.dark); ink.light = hex(T.light); ink.sun = hex(T.sun);
     var night = hex('#121834');
     var dim = { dawn: 0.2, day: 0, dusk: 0.5, night: 0.82 }[p.time];
@@ -211,6 +215,11 @@
     S.vy = S.yH + ({ plain: 0.085, hill: 0.075, forest: 0.08, coast: 0.075, river: 0.08, mountain: 0.07 })[t] + r.range(0, 0.02);
     S.fx = A * (S.side < 0 ? r.range(0.86, 0.95) : r.range(0.05, 0.14));   // framing tree, opposite side
     S.shot = p.shot;
+    var hv = makeRng(seed, 'horizon');
+    S.yH += hv.range(-0.075, 0.05);                                   // a high or a low horizon, fixed for the place
+    S.vy = S.yH + (S.vy - S.yH) * hv.range(0.85, 1.25);
+    if (hv() < 0.25) S.vx = A * hv.range(0.44, 0.56);                 // sometimes the village sits in the middle
+    S.accent = ['none', 'cedars', 'watch', 'none', 'pine'][hv() * 5 | 0];
     if (p.shot !== 'approach') { var er = makeRng(seed, 'eye-' + p.shot); S.yH = p.shot === 'street' ? er.range(0.42, 0.48) : er.range(0.56, 0.62); }
     S.species = ({
       plain: ['pine', 'cherry', 'maple', 'pine'], hill: ['cherry', 'pine', 'maple'], forest: ['cedar'],
@@ -256,6 +265,8 @@
     // foreground bank -----------------------------------------------------------------
     var bn = noise1(seed, 'bank');
     S.bank = function (x) {
+      if (S.river && Math.abs(x - S.riverC(0.97)) < S.riverW(0.97) * 0.95) return 1.04;
+      if (S.shore && S.water(x, 0.97)) return 1.04;
       var y = 0.935 + 0.02 * (fbm(bn, x * 3, 3) - 0.5);
       var u = Math.abs(x - S.fx) / 0.26;
       if (u < 1) y -= 0.1 * smooth(1 - u);
@@ -491,8 +502,16 @@
       g.fill(); g.restore();
     }
     // sun
-    if (p.time === 'dusk' && (p.weather === 'clear' || p.weather === 'cloud' || p.weather === 'drought')) {
-      g.fillStyle = css(ink.sun); g.beginPath(); g.arc(S.sunX, yH - 0.045, 0.045, 0, TAU); g.fill();
+    if (p.time === 'dusk' && (p.weather === 'clear' || p.weather === 'cloud' || p.weather === 'drought') && S.shot === 'approach') {
+      // three kinds of sunset: a low disc, a disc cut by a cloud bar, or only the afterglow
+      var sm = (S.seed + p.day + p.month) % 3, sr = makeRng(S.seed, 'sunset' + p.day);
+      var sy = yH - sr.range(0.02, 0.1), rad = sr.range(0.03, 0.05), sc = ink.duskKind === 2 ? mixc(ink.sun, '#f2a33a', 0.5) : ink.sun;
+      if (sm === 0) { g.fillStyle = css(sc); g.beginPath(); g.arc(S.sunX, sy, rad, 0, TAU); g.fill(); }
+      else if (sm === 1) {
+        g.fillStyle = css(sc); g.beginPath(); g.arc(S.sunX, sy - 0.03, rad, 0, TAU); g.fill();
+        var cb = mixc(ink.skyMid, ink.skyTop, 0.35);
+        for (var k = 0; k < 3; k++) { var by = sy - 0.03 - rad * 0.6 + k * rad * 0.55, bw = sr.range(0.25, 0.5); g.fillStyle = css(cb); g.fillRect(S.sunX - bw * sr.range(0.3, 0.7), by, bw, rad * 0.28); g.fillStyle = css(mixc(sc, ink.skyLow, 0.4)); g.fillRect(S.sunX - bw * 0.3, by + rad * 0.24, bw * 0.6, Math.max(rad * 0.05, 1 * (S.px || 0.001))); }
+      }
     } else if (p.time === 'dawn' && (p.weather === 'clear' || p.weather === 'mist' || p.weather === 'drought')) {
       g.fillStyle = css(mixc(ink.sun, '#ffffff', 0.3), 0.9); g.beginPath(); g.arc(S.sunX, yH - 0.07, 0.035, 0, TAU); g.fill();
     } else if (p.weather === 'drought' && p.time === 'day') {
@@ -571,6 +590,7 @@
       gr.addColorStop(1, css(mixc(col, ink.haze, 0.55)));
       g.fillStyle = gr;
       ridgePath(g, R, A, bottom); g.fill();
+      g.strokeStyle = css(mixc(col, ink.dark, 0.35 - d * 0.2), 0.8); g.lineWidth = S.kw * (1.2 - d * 0.5); g.beginPath(); for (var ri = 0; ri < R.N; ri++) g.lineTo(ri * R.step, R.ys[ri]); g.stroke();
       if (L.snowcap) { drawMountainShade(g, S, R, d, col); drawSnowcap(g, S, R, d); }
       if (L.cedar || L.grove) drawRidgeTrees(g, S, L, col);
       g.restore();
@@ -764,46 +784,72 @@
     if (p.harvest) drawHarvest(g, S, rows, xAt, null, rr);
     drawHedgerows(g, S, rows);
   }
-  // lines of trees along field edges: they break the plane and carry the eye in depth
-  // lines of trees along field edges, drawn as one continuous belt with a broken crest
+  // belts of planting along field edges, each with a species fixed for the place:
+  // clipped tea hedges, a bamboo clump, a cedar row, pollarded mulberries
   function drawHedgerows(g, S, rows) {
-    var ink = S.ink, rr = makeRng(S.seed, 'hedge'), A = S.A;
-    var lines = [{ r: 1 + (rr() * 2 | 0), from: rr.range(-0.05, 0.2), len: rr.range(0.3, 0.5) }, { r: 3 + (rr() * 2 | 0), from: rr.range(0.5, 0.75), len: rr.range(0.15, 0.3) }];
+    var ink = S.ink, rr = makeRng(S.seed, 'hedge'), A = S.A, terr = S.terrain === 'hill' || S.terrain === 'mountain';
+    var at = S.rowAt || function (k) { return rows[k]; };
+    var kinds = ['tea', 'bamboo', 'cedar', 'mulberry'];
+    var lines = [{ r: 1 + (rr() * 2 | 0), from: rr.range(-0.05, 0.2), len: rr.range(0.3, 0.5), kind: kinds[rr() * 4 | 0] },
+                 { r: 3 + (rr() * 2 | 0), from: rr.range(0.5, 0.75), len: rr.range(0.15, 0.3), kind: kinds[rr() * 4 | 0] }];
+    if (S.terrain === 'forest' || S.terrain === 'mountain') lines[0].kind = 'cedar';
     for (var i = 0; i < lines.length; i++) {
-      var L = lines[i], y = rows[L.r], s = S.houseScale(y);
-      if (S.terrain === 'hill' || S.terrain === 'mountain') { if (i === 1) continue; }
-      var depth = clamp(1 - (y - S.yH) / 0.3, 0, 1) * 0.4;
-      var dc = ink.atm(mixc(ink.tree, ink.dark, S.dark ? 0.35 : 0.22), depth);
-      var lc = ink.atm(S.maple ? mixc(ink.bloom, ink.tree, 0.5) : mixc(ink.tree2, ink.tree, 0.3), depth);
-      if (S.dark) lc = mixc(lc, dc, 0.55);
+      var L = lines[i], depth = clamp(1 - (rows[L.r] - S.yH) / 0.3, 0, 1) * 0.4;
+      var dc = ink.atm(mixc(ink.tree, ink.dark, S.dark ? 0.4 : 0.25), depth);
+      var lc = ink.atm(mixc(ink.tree2, ink.tree, 0.3), depth), key = ink.atm(ink.dark, depth);
+      if (S.dark) lc = mixc(lc, dc, 0.5);
       if (S.snow > 0.5) lc = ink.atm(ink.snow, depth);
-      var x0 = (S.side < 0 ? A * (1 - L.from - L.len) : A * L.from), x1 = x0 + A * L.len;
-      // the belt: many small crowns shoulder to shoulder, flat underneath
-      var blobs = [], hr = makeRng(S.seed, 'hb' + i);
-      var bare = S.bare;
-      var bdc = dc; if (bare && S.snow > 0.5) { dc = mixc(ink.atm(ink.snowShade, depth), bdc, 0.35); }
-      for (var x = x0; x <= x1; x += s * hr.range(0.3, 0.55)) {
-        var u = (x - x0) / (x1 - x0), env = 0.55 + 0.45 * Math.sin(Math.PI * u);
-        if (S.water(x, y) || (Math.abs(x - S.vx) < 0.1 && i === 0)) continue;
-        var rb = s * hr.range(0.3, 0.62) * env * (bare ? 0.45 : 1);
-        if (bare && hr() < 0.3) { var br = makeRng(S.seed, 'hbt' + Math.round(x * 1000)); bareTree(g, x, y, s * br.range(1.8, 3.4), bdc, br, s * 0.08); }
-        blobs.push([x, y - rb * hr.range(0.3, 1.1), rb]);
-      }
-      g.save(); g.beginPath(); g.rect(x0 - 1, -1, x1 - x0 + 2, y + 1 + s * 0.04); g.clip();
-      g.fillStyle = css(dc);
-      blobs.forEach(function (b) { g.beginPath(); g.ellipse(b[0], b[1], b[2] * 1.15, b[2], 0, 0, TAU); g.fill(); g.fillRect(b[0] - b[2], b[1], b[2] * 2, y - b[1] + s * 0.05); });
-      g.fillStyle = css(lc);
-      blobs.forEach(function (b) { g.beginPath(); g.ellipse(b[0] - b[2] * 0.2, b[1] - b[2] * (S.snow > 0.5 ? 0.45 : 0.3), b[2] * 0.8, b[2] * (S.snow > 0.5 ? 0.45 : 0.6), 0, Math.PI * (S.snow > 0.5 ? 1 : 0), TAU); g.fill(); });
-      g.fillStyle = css(dc);
-      blobs.forEach(function (b) { g.fillRect(b[0] - b[2] * 0.9, b[1] + b[2] * 0.35, b[2] * 1.8, y - b[1]); });
-      g.restore();
-      // a few taller trees standing out of the belt
-      var tr = makeRng(S.seed, 'tall' + i);
-      for (var t = 0, nt = tr.int(0, 2); t < nt; t++) {
-        var tx = lerp(x0, x1, tr.range(0.1, 0.9)); if (S.water(tx, y) || Math.abs(tx - S.vx) < 0.1) continue;
-        g.fillStyle = css(dc);
-        if (S.bare && tr() < 0.5) bareTree(g, tx, y, s * 3, dc, tr, s * 0.1);
-        else spire(g, tx, y, s * tr.range(2.2, 3.2), s * 0.7, 0);
+      var x0 = (S.side < 0 ? A * (1 - L.from - L.len) : A * L.from), x1 = x0 + A * L.len, hr = makeRng(S.seed, 'hb' + i);
+      var ok = function (x) { var y = at(L.r, x); return !S.water(x, y) && !(Math.abs(x - S.vx) < 0.1 && i === 0); };
+      if (L.kind === 'tea') { // two or three clipped rows, rounded tops, following the contour
+        for (var tr = 0; tr < 3; tr++) {
+          var kk = L.r + tr * 0.33, top = [], bot = [];
+          for (var x = x0; x <= x1; x += 0.006) { if (!ok(x)) { if (top.length) break; continue; } var y = at(kk, x), sh = S.houseScale(y) * 0.32; top.push(x, y - sh); bot.push(x, y + sh * 0.12); }
+          if (top.length < 6) continue;
+          var pts = top.slice(); for (var j = bot.length - 2; j >= 0; j -= 2) pts.push(bot[j], bot[j + 1]);
+          // round the ends
+          block(g, S, pts, dc, key, S.kw * 0.8);
+          var cap = top.slice(); for (var j2 = top.length - 2; j2 >= 0; j2 -= 2) cap.push(top[j2], top[j2 + 1] + S.houseScale(top[j2 + 1]) * (S.snow > 0.5 ? 0.14 : 0.1));
+          g.fillStyle = css(lc); poly(g, cap); g.fill();
+        }
+      } else if (L.kind === 'bamboo') {
+        var bc = ink.atm(mixc(ink.tree2, ink.field, 0.3), depth), bd = mixc(bc, ink.dark, S.dark ? 0.6 : 0.35);
+        if (S.snow > 0.5) bc = mixc(bc, ink.snow, 0.3);
+        for (var cx = x0; cx < x1; cx += hr.range(0.04, 0.09)) {
+          if (!ok(cx)) continue;
+          var yb = at(L.r, cx), s = S.houseScale(yb), hgt = s * hr.range(2.4, 3.6), lean = hr.range(-0.25, 0.25) + S.wind * 0.1;
+          // the leafy crown: feathered tufts drooping from the tops
+          g.fillStyle = css(bd);
+          for (var q = 0; q < 26; q++) { var u = hr(), lx = cx + lean * hgt * u + hr.range(-0.5, 0.5) * s * 1.2, ly = yb - hgt * (0.35 + 0.65 * u); g.beginPath(); g.ellipse(lx, ly, s * 0.32, s * 0.08, hr.range(-0.6, 0.6), 0, TAU); g.fill(); }
+          g.strokeStyle = css(mixc(bd, ink.dark, 0.3)); g.lineWidth = Math.max(S.kw * 0.6, s * 0.035);
+          for (var c2 = 0; c2 < 6; c2++) { var bx = cx + hr.range(-0.5, 0.5) * s; g.beginPath(); g.moveTo(bx, yb); g.quadraticCurveTo(bx, yb - hgt * 0.5, bx + lean * hgt, yb - hgt); g.stroke(); }
+          g.fillStyle = css(bc);
+          for (var q2 = 0; q2 < 18; q2++) { var u2 = hr(), lx2 = cx + lean * hgt * u2 + hr.range(-0.5, 0.5) * s, ly2 = yb - hgt * (0.45 + 0.55 * u2) - s * 0.05; g.beginPath(); g.ellipse(lx2, ly2, s * 0.26, s * 0.06, hr.range(-0.5, 0.5), 0, TAU); g.fill(); }
+        }
+      } else if (L.kind === 'cedar') {
+        for (var cx3 = x0; cx3 < x1; cx3 += S.houseScale(at(L.r, cx3)) * hr.range(0.45, 0.75)) {
+          if (!ok(cx3)) continue;
+          var yb3 = at(L.r, cx3), s3 = S.houseScale(yb3), h3 = s3 * hr.range(1.8, 3.2);
+          g.fillStyle = css(dc); spire(g, cx3, yb3, h3, h3 * 0.32, 0);
+          g.strokeStyle = css(key); g.lineWidth = S.kw * 0.5; g.stroke();
+          if (S.snow > 0.5) { g.fillStyle = css(lc); for (var sk = 0; sk < 3; sk++) { var sy = yb3 - h3 * (0.3 + sk * 0.22), sw = h3 * 0.12 * (1 - sk * 0.25); g.beginPath(); g.ellipse(cx3, sy, sw, h3 * 0.025, 0, Math.PI, TAU); g.fill(); } }
+        }
+      } else { // pollarded mulberry: stubby trunks with knuckled heads
+        for (var cx4 = x0; cx4 < x1; cx4 += S.houseScale(at(L.r, cx4)) * hr.range(0.8, 1.3)) {
+          if (!ok(cx4)) continue;
+          var yb4 = at(L.r, cx4), s4 = S.houseScale(yb4), th = s4 * hr.range(0.7, 1.0), trunk = ink.atm(mixc(ink.wood, ink.dark, 0.3), depth);
+          block(g, S, [cx4 - s4 * 0.08, yb4, cx4 + s4 * 0.08, yb4, cx4 + s4 * 0.1, yb4 - th, cx4 - s4 * 0.1, yb4 - th], trunk, key, S.kw * 0.6);
+          g.fillStyle = css(trunk); g.beginPath(); g.ellipse(cx4, yb4 - th, s4 * 0.17, s4 * 0.1, 0, 0, TAU); g.fill();
+          if (S.bare) { g.strokeStyle = css(trunk); g.lineWidth = Math.max(S.kw * 0.5, s4 * 0.02); for (var w = 0; w < 9; w++) { var a = -Math.PI / 2 + hr.range(-0.8, 0.8); g.beginPath(); g.moveTo(cx4, yb4 - th); g.lineTo(cx4 + Math.cos(a) * s4 * 0.7, yb4 - th + Math.sin(a) * s4 * 0.7); g.stroke(); } }
+          else { // a fan of young shoots, leaves along them
+            for (var w2 = 0; w2 < 7; w2++) {
+              var a2 = -Math.PI / 2 + (w2 / 6 - 0.5) * 1.5 + hr.range(-0.1, 0.1), ln = s4 * hr.range(0.5, 0.8);
+              var ex = cx4 + Math.cos(a2) * ln, ey = yb4 - th + Math.sin(a2) * ln;
+              g.strokeStyle = css(trunk); g.lineWidth = Math.max(S.kw * 0.4, s4 * 0.015); g.beginPath(); g.moveTo(cx4, yb4 - th); g.lineTo(ex, ey); g.stroke();
+              for (var lf = 1; lf <= 3; lf++) { var q = lf / 3.3; g.fillStyle = css(lf === 3 ? lc : dc); g.beginPath(); g.ellipse(cx4 + (ex - cx4) * q + (lf % 2 ? 1 : -1) * s4 * 0.05, yb4 - th + (ey - yb4 + th) * q, s4 * 0.08, s4 * 0.045, a2 + (lf % 2 ? 0.8 : -0.8), 0, TAU); g.fill(); }
+            }
+          }
+        }
       }
     }
   }
@@ -982,8 +1028,10 @@
     if (hk.snowy) { roofF = hk.snow; roofS = hk.snowShade; ridge = hk.snow; }
     if (h.burnt) { roofF = mixc(roofF, hk.dark, 0.5); }
     // walls
-    g.fillStyle = css(wallF); g.fillRect(0, -hw, w, hw);
-    g.fillStyle = css(wallS); poly(g, [w, 0, w + ox, oy, w + ox, oy - hw, w, -hw]); g.fill();
+    var KW = Math.max(0.03, S.kw / s);
+    var key = function () { g.strokeStyle = css(hk.dark); g.lineWidth = KW; g.lineJoin = 'round'; g.stroke(); };
+    g.fillStyle = css(wallF); poly(g, [0, 0, w, 0, w, -hw, 0, -hw]); g.fill(); key();
+    g.fillStyle = css(wallS); poly(g, [w, 0, w + ox, oy, w + ox, oy - hw, w, -hw]); g.fill(); key();
     if (kura) { // dark skirt with a band
       g.fillStyle = css(mixc(hk.dark, wallF, 0.2)); g.fillRect(0, -hw * 0.28, w, hw * 0.28);
       g.fillStyle = css(mixc(hk.dark, wallS, 0.2)); poly(g, [w, 0, w + ox, oy, w + ox, oy - hw * 0.28, w, -hw * 0.28]); g.fill();
@@ -999,8 +1047,9 @@
     if (h.type === 'minka') {
       var inset = w * 0.16;
       var FL = [-e, ey], FR = [w + e, ey], BR = [w + ox + e * 0.8, oy + ey - e * 0.2], RL = [ox / 2 + inset, ry], RR = [w + ox / 2 - inset * 0.6, ry];
-      g.fillStyle = css(roofF); poly(g, [FL[0], FL[1], FR[0], FR[1], RR[0], RR[1], RL[0], RL[1]]); g.fill();
-      g.fillStyle = css(roofS); poly(g, [FR[0], FR[1], BR[0], BR[1], RR[0], RR[1]]); g.fill();
+      g.fillStyle = css(roofF); poly(g, [FL[0], FL[1], FR[0], FR[1], RR[0], RR[1], RL[0], RL[1]]); g.fill(); key();
+      g.fillStyle = css(roofS); poly(g, [FR[0], FR[1], BR[0], BR[1], RR[0], RR[1]]); g.fill(); key();
+      if (S.dark) { g.strokeStyle = css(S.p.time === 'night' ? '#c3cde6' : mixc(S.ink.skyLow, '#ffffff', 0.2), 0.7); g.lineWidth = KW; g.beginPath(); g.moveTo(RL[0], RL[1] - KW); g.lineTo(RR[0], RR[1] - KW); g.lineTo(BR[0], BR[1] - KW); g.stroke(); }
       // thatch combing: a few fine strokes
       if (!hk.snowy) {
         g.strokeStyle = css(mixc(roofF, hk.dark, 0.25), 0.6); g.lineWidth = 0.025;
@@ -1021,7 +1070,8 @@
       g.fillStyle = css(kura ? wallS : mixc(wallS, hk.dark, 0.1)); poly(g, [w, -hw, w + ox, oy - hw, w + ox / 2, ry + 0.05]); g.fill();
       g.fillStyle = css(roofF);
       g.beginPath(); g.moveTo(GL[0], GL[1] - lift); g.quadraticCurveTo(w / 2, GL[1] + 0.02, GR[0], GR[1] - lift * 0.3);
-      g.lineTo(RRg[0], RRg[1]); g.lineTo(RLg[0], RLg[1]); g.closePath(); g.fill();
+      g.lineTo(RRg[0], RRg[1]); g.lineTo(RLg[0], RLg[1]); g.closePath(); g.fill(); key();
+      if (S.dark) { g.strokeStyle = css(S.p.time === 'night' ? '#c3cde6' : mixc(S.ink.skyLow, '#ffffff', 0.2), 0.7); g.lineWidth = KW; g.beginPath(); g.moveTo(RLg[0], RLg[1] - KW); g.lineTo(RRg[0], RRg[1] - KW); g.stroke(); }
       // barge board
       g.strokeStyle = css(roofS); g.lineWidth = 0.07;
       g.beginPath(); g.moveTo(RRg[0], RRg[1]); g.lineTo(w + ox + e * 0.6, oy + ey + 0.02); g.stroke();
@@ -1127,6 +1177,7 @@
   function drawVillage(g, S) {
     var ink = S.ink, p = S.p, rr = makeRng(S.seed, 'vtrees');
     drawVillageGrove(g, S);
+    drawAccent(g, S);
     var items = [];
     S.houses.forEach(function (h) { items.push({ y: h.y, h: h }); });
     S.vtrees.forEach(function (t) { items.push({ y: t.y - 0.004, t: t }); });
@@ -1224,6 +1275,7 @@
     g.beginPath(); g.moveTo(-0.01, 1.01);
     for (var x = -0.01; x <= A + 0.01; x += 0.004) g.lineTo(x, S.bank(x));
     g.lineTo(A + 0.01, 1.01); g.closePath(); g.fill();
+    g.strokeStyle = css(mixc(col, ink.dark, 0.55)); g.lineWidth = S.kw; g.beginPath(); for (var xk = -0.01; xk <= A + 0.01; xk += 0.004) g.lineTo(xk, S.bank(xk)); g.stroke();
     // a lighter stroke along the crest: the second block
     if (S.snow <= 0.5) {
       g.strokeStyle = css(mixc(col, ink.near, 0.45)); g.lineWidth = 0.004;
@@ -1284,6 +1336,7 @@
     }
     var pts = left.slice(); for (var j = right.length - 2; j >= 0; j -= 2) pts.push(right[j], right[j + 1]);
     g.fillStyle = css(trunk); poly(g, pts); g.fill();
+    g.strokeStyle = css(ink.dark); g.lineWidth = S.kw; g.stroke();
     if (!S.dark) { // lit edge of the trunk
       g.fillStyle = css(mixc(trunk, ink.haze, 0.25));
       var lp = []; for (var q = 0; q < left.length; q += 2) lp.push(left[q] * 0.7 + right[q] * 0.3, left[q + 1] * 0.7 + right[q + 1] * 0.3);
@@ -1390,19 +1443,19 @@
       var a = Math.PI * (1.1 + 0.8 * b / 6), ex = x + Math.cos(a) * r * 1.1, ey = y + Math.sin(a) * r * 0.6;
       g.lineWidth = r * 0.035; g.beginPath(); g.moveTo(x, y + r * 0.3); g.quadraticCurveTo(lerp(x, ex, 0.5), lerp(y, ey, 0.2), ex, ey); g.stroke();
     }
-    var i, px, py, rad, ang, d;
+    var i, px, py, rad, ang, d, k = clamp(r / 0.05, 1, 5), sk = 1 / Math.sqrt(k);
     g.fillStyle = css(dark);
-    for (i = 0; i < 34; i++) {
+    for (i = 0; i < 34 * k; i++) {
       ang = rr() * TAU; d = Math.sqrt(rr());
       px = x + Math.cos(ang) * d * r * 1.2; py = y + Math.sin(ang) * d * r * 0.62 - r * 0.05;
-      rad = r * rr.range(0.11, 0.24);
+      rad = r * rr.range(0.11, 0.24) * sk;
       g.beginPath(); g.ellipse(px, py, rad * 1.25, rad * 0.8, 0, 0, TAU); g.fill();
     }
     g.fillStyle = css(light);
-    for (i = 0; i < 30; i++) {
+    for (i = 0; i < 30 * k; i++) {
       ang = Math.PI + rr() * Math.PI; d = Math.sqrt(rr());
       px = x + Math.cos(ang) * d * r * 1.1; py = y + Math.sin(ang) * d * r * 0.62 - r * 0.08;
-      rad = r * rr.range(0.08, 0.18);
+      rad = r * rr.range(0.08, 0.18) * sk;
       g.beginPath(); g.ellipse(px, py, rad * 1.25, rad * 0.75, 0, 0, TAU); g.fill();
     }
   }
@@ -1449,7 +1502,7 @@
   function drawFigures(g, S) {
     var ink = S.ink, p = S.p, P = S.roadP;
     if (p.traveller) {
-      var a = bez(P, 0.3), h = 0.075 * (a[1] - S.yH) / 0.35;
+      var a = bez(P, 0.3), h = Math.max(0.075 * (a[1] - S.yH) / 0.35, 14 * S.px);
       var col = mixc(ink.dark, ink.wood, S.dark ? 0.05 : 0.15);
       figure(g, a[0], a[1], h, col, { hat: true, staff: true, pack: true });
       S.travellerAt = [a[0], a[1], h];
@@ -1457,7 +1510,7 @@
     if (p.mourning) {
       var wc = mixc(ink.paper, ink.haze, S.dark ? 0.45 : 0.08);
       for (var i = 0; i < 6; i++) {
-        var b = bez(P, 0.62 + i * 0.035), hh = 0.075 * (b[1] - S.yH) / 0.35;
+        var b = bez(P, 0.5 + i * 0.03), hh = Math.max(0.075 * (b[1] - S.yH) / 0.35, 13 * S.px);
         figure(g, b[0], b[1], hh, wc, { hat: false });
         if (i === 0 || i === 3) {
           g.strokeStyle = css(ink.dark); g.lineWidth = hh * 0.05;
@@ -1468,9 +1521,120 @@
     }
   }
 
+  // ------------------------------------------------------------------ the near subject of an approach picture
+  function drawForeSubject(g, S) {
+    var ink = S.ink, p = S.p, rr = makeRng(S.seed, 'fore'), A = S.A, t = S.terrain;
+    var kind = t === 'river' ? 'boat' : t === 'coast' ? 'rocks' : t === 'forest' ? 'stream' : t === 'mountain' ? 'shrine' : t === 'hill' ? 'fence' : (rr() < 0.5 ? 'shrine' : 'fence');
+    var oppEdge = S.fx < A / 2 ? A : 0, road = S.roadAtBank;
+    var x = lerp(road, oppEdge, rr.range(0.35, 0.6)), y = S.bank(x) + 0.012;
+    var key = ink.dark, kw = S.kw * 1.2;
+    if (kind === 'boat' && S.river) {
+      var yb = 0.94, cx = S.riverC(yb) + S.riverW(yb) * rr.range(-0.2, 0.3), Lb = 0.34, hb = 0.04, tilt = rr.range(-0.06, 0.06);
+      // reflection, hull, inner planks, a pole with a rope
+      g.save(); g.translate(cx, yb); g.rotate(tilt);
+      g.fillStyle = css(mixc(ink.water, ink.dark, 0.35), 0.6); g.fillRect(-Lb * 0.45, hb * 0.2, Lb * 0.9, hb * 0.5);
+      block(g, S, [-Lb / 2, -hb, Lb / 2 + 0.03, -hb * 1.4, Lb * 0.42, 0, -Lb * 0.44, 0], mixc(ink.wood, ink.dark, S.dark ? 0.5 : 0.3), key, kw);
+      block(g, S, [-Lb * 0.44, -hb * 0.95, Lb * 0.45, -hb * 1.25, Lb * 0.4, -hb * 0.7, -Lb * 0.4, -hb * 0.6], mixc(ink.wood, ink.paper, S.dark ? 0.05 : 0.3), key, kw * 0.7);
+      g.strokeStyle = css(key); g.lineWidth = kw * 0.7; g.beginPath(); for (var k = 1; k < 5; k++) { var u = -Lb * 0.4 + k * Lb * 0.17; g.moveTo(u, -hb * 0.62); g.lineTo(u, -hb * 1.0); } g.stroke();
+      if (S.snow > 0.5) block(g, S, [-Lb * 0.42, -hb * 0.98, Lb * 0.43, -hb * 1.28, Lb * 0.3, -hb * 1.1, -Lb * 0.3, -hb * 0.85], ink.snow, null);
+      g.restore();
+      g.strokeStyle = css(mixc(ink.wood, ink.dark, 0.4)); g.lineWidth = kw * 2.2; g.beginPath(); g.moveTo(cx - Lb * 0.6, yb + 0.03); g.lineTo(cx - Lb * 0.66, yb - 0.17); g.stroke();
+      g.strokeStyle = css(key); g.lineWidth = kw * 0.6; g.beginPath(); g.moveTo(cx - Lb * 0.64, yb - 0.08); g.quadraticCurveTo(cx - Lb * 0.55, yb - 0.02, cx - Lb * 0.46, yb - hb); g.stroke();
+      reeds(g, S, cx + (rr() < 0.5 ? -1 : 1) * Lb * 0.75, yb + 0.02, 0.18, rr);
+      return;
+    }
+    if (kind === 'rocks' || kind === 'stream') {
+      if (kind === 'stream') { // a shallow stream crossing the foreground
+        var ys = rr.range(0.87, 0.91), top = [], bot = [], n = noise1(S.seed, 'stream');
+        for (var sx = -0.02; sx <= A + 0.02; sx += 0.01) { top.push(sx, ys + 0.02 * (n(sx * 3) - 0.5)); bot.push(sx, ys + 0.045 + 0.02 * (n(sx * 3 + 9) - 0.5)); }
+        var pts = top.slice(); for (var j = bot.length - 2; j >= 0; j -= 2) pts.push(bot[j], bot[j + 1]);
+        block(g, S, pts, S.snow > 0.8 ? mixc(ink.skyMid, ink.snow, 0.4) : mixc(ink.skyLow, ink.skyMid, 0.4), key, kw);
+        g.strokeStyle = css(mixc(ink.skyLow, ink.paper, 0.5), 0.8); g.lineWidth = kw * 0.7;
+        for (var w = 0; w < 50; w++) { var wx = rr() * A, wy = ys + rr.range(0.012, 0.04); g.beginPath(); g.moveTo(wx, wy); g.quadraticCurveTo(wx + 0.01, wy - 0.004, wx + 0.025, wy); g.stroke(); }
+        y = ys + 0.035;
+      } else { y = 0.95; x = lerp(S.shoreX ? S.shoreX(0.95) : x, oppEdge, 0.45); }
+      for (var r = 0; r < 6; r++) {
+        var rx = x + rr.range(-0.22, 0.22), ry = y + rr.range(-0.01, 0.03), rw = rr.range(0.03, 0.08), rh = rw * rr.range(0.45, 0.8);
+        var rc = S.snow > 0.5 ? mixc(ink.snowShade, ink.dark, 0.2) : mixc(ink.far, ink.dark, S.dark ? 0.55 : 0.4);
+        var pts2 = [rx - rw, ry, rx - rw * 0.8, ry - rh * 0.7, rx - rw * 0.2, ry - rh, rx + rw * 0.6, ry - rh * 0.85, rx + rw, ry - rh * 0.2, rx + rw * 0.9, ry];
+        block(g, S, pts2, rc, key, kw);
+        block(g, S, [rx - rw * 0.75, ry - rh * 0.68, rx - rw * 0.2, ry - rh * 0.97, rx + rw * 0.55, ry - rh * 0.82, rx + rw * 0.1, ry - rh * 0.6], S.snow > 0.5 ? ink.snow : mixc(rc, ink.paper, 0.3), null);
+        g.strokeStyle = css(mixc(ink.paper, ink.skyLow, 0.3), 0.85); g.lineWidth = kw * 0.8; g.beginPath(); g.moveTo(rx - rw * 1.2, ry + 0.003); g.quadraticCurveTo(rx, ry + 0.008, rx + rw * 1.2, ry + 0.002); g.stroke();
+      }
+      if (kind === 'stream') reeds(g, S, x + 0.28, y, 0.14, rr);
+      return;
+    }
+    if (kind === 'shrine') { // a roadside shrine and a stone marker
+      var sx2 = road + (road < oppEdge ? 1 : -1) * rr.range(0.1, 0.16), sy2 = S.bank(sx2) + 0.03, k2 = 0.11;
+      var stone = S.snow > 0.5 ? mixc(ink.snowShade, ink.dark, 0.2) : mixc(ink.plaster, ink.dark, 0.4), wood = mixc(ink.wood, ink.dark, S.dark ? 0.4 : 0.15);
+      block(g, S, [sx2 - k2 * 0.45, sy2, sx2 + k2 * 0.45, sy2, sx2 + k2 * 0.4, sy2 - k2 * 0.25, sx2 - k2 * 0.4, sy2 - k2 * 0.25], stone, key, kw);
+      block(g, S, [sx2 - k2 * 0.3, sy2 - k2 * 0.25, sx2 + k2 * 0.3, sy2 - k2 * 0.25, sx2 + k2 * 0.3, sy2 - k2 * 0.75, sx2 - k2 * 0.3, sy2 - k2 * 0.75], wood, key, kw);
+      block(g, S, [sx2 - k2 * 0.18, sy2 - k2 * 0.3, sx2 + k2 * 0.18, sy2 - k2 * 0.3, sx2 + k2 * 0.18, sy2 - k2 * 0.68, sx2 - k2 * 0.18, sy2 - k2 * 0.68], S.dark ? mixc(ink.light, '#fff1c9', 0.3) : mixc(key, wood, 0.3), null);
+      block(g, S, [sx2 - k2 * 0.55, sy2 - k2 * 0.72, sx2 + k2 * 0.55, sy2 - k2 * 0.72, sx2 + k2 * 0.05, sy2 - k2 * 1.05, sx2 - k2 * 0.05, sy2 - k2 * 1.05], S.snow > 0.5 ? ink.snow : mixc(ink.tile, ink.dark, 0.2), key, kw);
+      g.fillStyle = css(ink.land('#c9452f')); g.fillRect(sx2 - k2 * 0.1, sy2 - k2 * 0.66, k2 * 0.2, k2 * 0.12);   // a red cloth offering
+      var mx = sx2 + (road < oppEdge ? 1 : -1) * k2 * 0.9;
+      block(g, S, [mx - k2 * 0.12, sy2 + 0.004, mx + k2 * 0.12, sy2 + 0.004, mx + k2 * 0.12, sy2 - k2 * 1.25, mx, sy2 - k2 * 1.35, mx - k2 * 0.12, sy2 - k2 * 1.25], stone, key, kw);
+      g.strokeStyle = css(mixc(stone, key, 0.5)); g.lineWidth = kw * 0.8; g.beginPath(); for (var c = 0; c < 4; c++) { var cy = sy2 - k2 * (1.1 - c * 0.22); g.moveTo(mx - k2 * 0.04, cy); g.lineTo(mx + k2 * 0.04, cy + k2 * 0.05); } g.stroke();
+      if (S.snow > 0.5) { g.fillStyle = css(ink.snow); g.beginPath(); g.ellipse(mx, sy2 - k2 * 1.3, k2 * 0.14, k2 * 0.05, 0, Math.PI, TAU); g.fill(); }
+      return;
+    }
+    // fence and a persimmon tree
+    var fx0 = x - 0.22, fx1 = x + 0.22, bam = S.dark ? mixc(ink.field, ink.dark, 0.6) : mixc(ink.field, ink.thatch, 0.5);
+    var tx = x + rr.range(-0.08, 0.08), ty = S.bank(tx) + 0.01, th = 0.3;
+    var trunk = mixc(ink.dark, ink.wood, S.dark ? 0.1 : 0.3), rr2 = makeRng(S.seed, 'kaki');
+    g.fillStyle = css(trunk); taper(g, tx, ty, tx - 0.02, ty - th * 0.5, tx + 0.01, ty - th, 0.016, 0.008); g.strokeStyle = css(key); g.lineWidth = kw; g.stroke();
+    var tips = [];
+    (function br(x0, y0, len, ang, w, d) {
+      var x1 = x0 + Math.sin(ang) * len, y1 = y0 - Math.cos(ang) * len;
+      g.strokeStyle = css(trunk); g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo((x0 + x1) / 2 + len * 0.15, (y0 + y1) / 2, x1, y1); g.stroke();
+      if (d === 0) { tips.push([x1, y1]); return; }
+      for (var i = 0; i < 2 + (rr2() < 0.4 ? 1 : 0); i++) br(x1, y1, len * rr2.range(0.6, 0.78), ang + rr2.range(-0.8, 0.8), w * 0.65, d - 1);
+    })(tx + 0.01, ty - th, 0.07, rr2.range(-0.3, 0.3), 0.006, 4);
+    var leaves = !S.bare && p.season !== 'winter';
+    if (leaves) { var lc = p.season === 'autumn' ? mixc(ink.bloom, ink.field, 0.4) : ink.tree2; g.fillStyle = css(mixc(lc, ink.dark, S.dark ? 0.5 : 0.15)); tips.forEach(function (tp) { for (var q = 0; q < 3; q++) { g.beginPath(); g.ellipse(tp[0] + rr2.range(-0.015, 0.015), tp[1] + rr2.range(-0.01, 0.01), 0.012, 0.006, rr2.range(-1, 1), 0, TAU); g.fill(); } }); }
+    if (p.season === 'autumn' || (p.season === 'winter' && p.month <= 12)) { // the fruit, left on the bare branches
+      var fc = ink.land('#e0702c'); tips.forEach(function (tp, i) { if (i % 2) return; g.fillStyle = css(S.dark ? mixc(fc, ink.dark, 0.35) : fc); g.beginPath(); g.arc(tp[0], tp[1] + 0.006, 0.0065, 0, TAU); g.fill(); g.strokeStyle = css(key); g.lineWidth = kw * 0.5; g.stroke(); if (S.snow > 0.5) { g.fillStyle = css(ink.snow); g.beginPath(); g.arc(tp[0], tp[1] + 0.002, 0.004, Math.PI, TAU); g.fill(); } });
+    }
+    // the fence: posts and three rails of split bamboo
+    for (var fxp = fx0; fxp <= fx1; fxp += 0.045) { var fy = S.bank(fxp) + 0.02; block(g, S, [fxp - 0.004, fy, fxp + 0.004, fy, fxp + 0.004, fy - 0.09, fxp - 0.004, fy - 0.09], bam, key, kw * 0.7); }
+    for (var rl = 0; rl < 3; rl++) { g.strokeStyle = css(key); g.lineWidth = kw * 2.4; g.beginPath(); for (var fx2 = fx0 - 0.01; fx2 <= fx1 + 0.01; fx2 += 0.01) g.lineTo(fx2, S.bank(fx2) + 0.02 - 0.02 - rl * 0.028); g.stroke(); g.strokeStyle = css(bam); g.lineWidth = kw * 1.2; g.stroke(); }
+  }
+  function reeds(g, S, x, y, h, rr) {
+    var ink = S.ink, c = S.bare ? mixc(ink.field, ink.thatch, 0.4) : mixc(ink.tree2, ink.field, S.gold ? 0.6 : 0.2);
+    if (S.dark) c = mixc(c, ink.dark, 0.55);
+    g.strokeStyle = css(c); g.lineCap = 'round';
+    for (var i = 0; i < 26; i++) {
+      var bx = x + rr.range(-0.05, 0.05), hh = h * rr.range(0.5, 1), lean = rr.range(-0.03, 0.03) + S.wind * 0.02;
+      g.lineWidth = rr.range(0.0012, 0.0024); g.beginPath(); g.moveTo(bx, y); g.quadraticCurveTo(bx, y - hh * 0.6, bx + lean, y - hh); g.stroke();
+      if (i % 4 === 0) { g.fillStyle = css(mixc(c, ink.wood, 0.5)); g.beginPath(); g.ellipse(bx + lean, y - hh - 0.008, 0.0025, 0.01, lean * 5, 0, TAU); g.fill(); }
+    }
+  }
+  // a vertical accent near the village: twin cedars, a fire-watch tower, or a tall pine
+  function drawAccent(g, S) {
+    var ink = S.ink, a = S.accent; if (!a || a === 'none' || !S.houses.length) return;
+    var rr = makeRng(S.seed, 'accent'), hs = S.houses, minX = 9, maxX = -9, minY = 9;
+    hs.forEach(function (h) { minX = Math.min(minX, h.x); maxX = Math.max(maxX, h.x); minY = Math.min(minY, h.y); });
+    var x = rr() < 0.5 ? minX - 0.02 : maxX + 0.02, y = minY + 0.012, s = S.houseScale(y), key = ink.dark;
+    var dc = ink.atm(mixc(ink.tree, ink.dark, 0.35), 0.15);
+    if (a === 'cedars') { g.fillStyle = css(dc); spire(g, x, y, s * 5.5, s * 1.4, 0); g.strokeStyle = css(key); g.lineWidth = S.kw * 0.6; g.stroke(); spire(g, x + s * 0.9, y + 0.004, s * 4.4, s * 1.2, 0); g.stroke(); }
+    else if (a === 'pine') { var tr = mixc(ink.dark, ink.wood, 0.3); g.fillStyle = css(tr); taper(g, x, y, x + s * 0.5, y - s * 2.5, x + s * 0.2, y - s * 4.5, s * 0.25, s * 0.1); [[0.2, 4.6, 1.3], [0.9, 3.6, 0.9], [-0.5, 3.2, 0.8]].forEach(function (q) { pinePad(g, x + s * q[0], y - s * q[1], s * q[2], dc, mixc(ink.tree, ink.tree2, 0.4), S.snow > 0.5 ? ink.snow : null, rr); }); }
+    else { // fire-watch tower: four legs, a platform, a little roof, a bell
+      var w = s * 0.55, h = s * 4.2, wood = ink.atm(mixc(ink.wood, ink.dark, 0.2), 0.1);
+      g.strokeStyle = css(wood); g.lineWidth = Math.max(S.kw * 1.2, s * 0.06); g.beginPath();
+      g.moveTo(x - w, y); g.lineTo(x - w * 0.5, y - h); g.moveTo(x + w, y); g.lineTo(x + w * 0.5, y - h);
+      for (var k = 1; k < 6; k++) { var yy = y - h * k / 6, ww = lerp(w, w * 0.5, k / 6); g.moveTo(x - ww, yy); g.lineTo(x + ww, yy); }
+      for (var k2 = 0; k2 < 5; k2++) { var ya = y - h * k2 / 6, yb = y - h * (k2 + 1) / 6, wa = lerp(w, w * 0.5, k2 / 6), wb = lerp(w, w * 0.5, (k2 + 1) / 6); g.moveTo(x - wa, ya); g.lineTo(x + wb, yb); }
+      g.stroke();
+      block(g, S, [x - w * 0.9, y - h + s * 0.1, x + w * 0.9, y - h + s * 0.1, x + w * 0.9, y - h - s * 0.05, x - w * 0.9, y - h - s * 0.05], wood, key, S.kw * 0.6);
+      block(g, S, [x - w * 1.1, y - h - s * 0.55, x + w * 1.1, y - h - s * 0.55, x, y - h - s * 1.0], S.snow > 0.5 ? ink.snow : ink.atm(ink.tile, 0.1), key, S.kw * 0.6);
+      g.fillStyle = css(mixc(ink.dark, '#8a6a3a', 0.4)); g.beginPath(); g.arc(x, y - h - s * 0.3, s * 0.12, 0, TAU); g.fill();
+    }
+  }
+
   function drawFront(g, S) {
     drawFramingTree(g, S);
     drawGrasses(g, S);
+    drawForeSubject(g, S);
     drawFigures(g, S);
   }
 
@@ -1481,13 +1645,12 @@
     var L = S.lights;
     for (var i = 0; i < L.length; i++) {
       var l = L[i], f = 0.88 + 0.12 * Math.sin(t * 3.1 + l.ph) * Math.sin(t * 1.7 + l.ph * 2);
-      var cx = l.x + l.w / 2, cy = l.y + l.h / 2, R = l.s * 1.5;
-      var gr = g.createRadialGradient(cx, cy, 0, cx, cy, R);
-      gr.addColorStop(0, css(ink.light, 0.28 * glow * f)); gr.addColorStop(1, css(ink.light, 0));
-      g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill();
+      var cx = l.x + l.w / 2, cy = l.y + l.h / 2, R = l.s * 0.8;
+      g.fillStyle = css(ink.light, 0.13 * glow * f); g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill();   // one halo wash
+      var lw = Math.max(l.w, 2.2 * S.px), lh = Math.max(l.h, 1.8 * S.px);
       g.fillStyle = css(mixc(ink.light, '#fff3d0', 0.3), clamp(glow * 1.2, 0, 1) * f);
-      g.fillRect(l.x, l.y, l.w, l.h);
-      g.fillStyle = css(ink.dark, 0.5 * glow); g.fillRect(l.x + l.w * 0.48, l.y, l.w * 0.06, l.h); // the lattice
+      g.fillRect(cx - lw / 2, cy - lh / 2, lw, lh);
+      g.fillStyle = css(ink.dark, 0.6 * glow); g.fillRect(cx - lw * 0.03, cy - lh / 2, Math.max(lw * 0.06, 0.5 * S.px), lh); // the lattice
       if (S.river || S.shore) { // reflection, if over water
         var ry = S.vy + (S.vy - l.y) * 0.3 + 0.03;
         if (S.water(cx, ry)) { g.fillStyle = css(ink.light, 0.35 * glow * f); g.fillRect(cx - l.w * 0.3, ry, l.w * 0.6, l.s * 0.6); }
@@ -1495,9 +1658,8 @@
     }
     if (S.travellerAt && p.time === 'night') { // the traveller's lantern
       var T = S.travellerAt, lx = T[0] - T[2] * 0.2, ly = T[1] - T[2] * 0.35;
-      var tg = g.createRadialGradient(lx, ly, 0, lx, ly, T[2] * 0.9);
-      tg.addColorStop(0, css(ink.light, 0.5)); tg.addColorStop(1, css(ink.light, 0));
-      g.fillStyle = tg; g.beginPath(); g.arc(lx, ly, T[2] * 0.9, 0, TAU); g.fill();
+      g.fillStyle = css(ink.light, 0.18); g.beginPath(); g.arc(lx, ly, T[2] * 0.6, 0, TAU); g.fill();
+      g.fillStyle = css(mixc(ink.light, '#fff1c9', 0.4)); g.beginPath(); g.ellipse(lx, ly, Math.max(T[2] * 0.07, 1.5 * S.px), Math.max(T[2] * 0.1, 2 * S.px), 0, 0, TAU); g.fill();
     }
   }
   function drawSmoke(g, S, t) {
@@ -1520,13 +1682,12 @@
   }
   function drawFire(g, S, t) {
     var F = S.fireAt; if (!F) return;
-    var ink = S.ink, s = F.s, x = F.x, y = F.y;
+    var ink = S.ink, s = Math.max(F.s, 7 * S.px), x = F.x, y = F.y;
     var night = S.dark;
-    // the glow
-    var R = s * (night ? 9 : 4);
-    var gr = g.createRadialGradient(x, y + s, 0, x, y + s, R);
-    gr.addColorStop(0, css('#ff8a3a', night ? 0.55 : 0.25)); gr.addColorStop(1, css('#ff6a2a', 0));
-    g.fillStyle = gr; g.beginPath(); g.arc(x, y + s, R, 0, TAU); g.fill();
+    // the glow: two flat washes
+    var R = s * (night ? 7 : 3);
+    g.fillStyle = css('#ff8a3a', night ? 0.16 : 0.08); g.beginPath(); g.arc(x, y + s, R, 0, TAU); g.fill();
+    g.fillStyle = css('#ff8a3a', night ? 0.16 : 0.08); g.beginPath(); g.arc(x, y + s, R * 0.5, 0, TAU); g.fill();
     // a column of smoke, leaning with the wind
     var sc = night ? mixc(ink.skyMid, ink.haze, 0.3) : mixc(ink.dark, ink.haze, 0.5), lit = mixc('#ff8a3a', sc, 0.5);
     for (var k = 15; k >= 0; k--) {
@@ -1556,24 +1717,22 @@
       var ax = a.x, ay = a.y - a.hw * a.s * 1.2, bx = b.x, by = b.y - b.hw * b.s * 1.2, sag = 0.012;
       g.strokeStyle = css(ink.dark, 0.6); g.lineWidth = 0.0007;
       g.beginPath(); g.moveTo(ax, ay); g.quadraticCurveTo((ax + bx) / 2, (ay + by) / 2 + sag * 2, bx, by); g.stroke();
-      var n = Math.max(3, Math.round(Math.abs(bx - ax) / 0.008));
+      var n = Math.max(3, Math.round(Math.abs(bx - ax) / Math.max(0.008, 6 * S.px)));
       for (var k = 1; k < n; k++) {
-        var u = k / n, x = lerp(ax, bx, u), y = lerp(ay, by, u) + 4 * sag * u * (1 - u), r = a.s * 0.2;
+        var u = k / n, x = lerp(ax, bx, u), y = lerp(ay, by, u) + 4 * sag * u * (1 - u), r = Math.max(a.s * 0.2, 2.2 * S.px);
         if (lit) {
-          var gg = g.createRadialGradient(x, y, 0, x, y, r * 4);
-          gg.addColorStop(0, css(warm, 0.35)); gg.addColorStop(1, css(warm, 0));
-          g.fillStyle = gg; g.beginPath(); g.arc(x, y, r * 4, 0, TAU); g.fill();
+          g.fillStyle = css(warm, 0.14); g.beginPath(); g.arc(x, y + r, r * 3, 0, TAU); g.fill();
           g.fillStyle = css(k % 3 ? warm : mixc(red, warm, 0.4), 0.95);
         } else g.fillStyle = css(red);
         g.beginPath(); g.ellipse(x, y + r, r * 0.8, r, 0, 0, TAU); g.fill();
       }
     }
     // the bonfire before the village
-    var bx2 = S.roadEnd[0] - S.side * 0.03, by2 = S.roadEnd[1] + 0.012, s = S.houseScale(by2);
+    var bx2 = S.roadEnd[0] - S.side * 0.03, by2 = S.roadEnd[1] + 0.012, s = Math.max(S.houseScale(by2), 8 * S.px);
     if (lit) {
-      var R = s * 6, bg = g.createRadialGradient(bx2, by2, 0, bx2, by2, R);
-      bg.addColorStop(0, css('#ffb050', 0.55)); bg.addColorStop(1, css('#ff9040', 0));
-      g.fillStyle = bg; g.beginPath(); g.arc(bx2, by2, R, 0, TAU); g.fill();
+      var R = Math.max(s * 5, 14 * S.px);
+      g.fillStyle = css('#ffb050', 0.16); g.beginPath(); g.ellipse(bx2, by2, R, R * 0.5, 0, 0, TAU); g.fill();
+      g.fillStyle = css('#ffb050', 0.2); g.beginPath(); g.ellipse(bx2, by2, R * 0.5, R * 0.25, 0, 0, TAU); g.fill();
     }
     var fcols = ['#ffe09a', '#ffa040', '#e25a2a'];
     for (var j = 2; j >= 0; j--) {
@@ -1614,9 +1773,8 @@
       var x = bx + Math.sin(t * 0.5 + ph) * 0.01, y = by + Math.sin(t * 0.37 + ph * 1.3) * 0.006;
       var on = 0.55 + 0.45 * Math.sin(t * 2.2 + ph * 3);
       var r = 0.0016 + 0.0028 * (y - S.yH) / 0.4;
-      var gr = g.createRadialGradient(x, y, 0, x, y, r * 5);
-      gr.addColorStop(0, css('#e9f78f', 0.45 * on)); gr.addColorStop(1, css('#e9f78f', 0));
-      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r * 5, 0, TAU); g.fill();
+      r = Math.max(r, 1.1 * S.px);
+      g.fillStyle = css('#e9f78f', 0.16 * on); g.beginPath(); g.arc(x, y, r * 3.5, 0, TAU); g.fill();
       g.fillStyle = css('#f6ffc4', on); g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
     }
   }
@@ -1766,6 +1924,13 @@
       if ((f = face(S, b, [[u, 0, 0], [u, 0, D], [u, H, D], [u, H, 0]], [e[1], 0, 0]))) {
         if (b.type !== 'kura') { // exposed timber frame with plaster between
           block(g, S, f, c.plasterEnd, c.key, c.kw);
+          if (makeRng(b.seedv, 'wb')() < 0.8) { // charred cedar weatherboard on the lower wall
+            var wb = mixc(c.timber, c.dark, 0.35);
+            block(g, S, proj(S, b, [[u, 0, 0], [u, 0, D], [u, H * 0.42, D], [u, H * 0.42, 0]]), wb, c.key, c.kw);
+            g.strokeStyle = css(mixc(wb, c.wall, 0.25)); g.lineWidth = c.kw * 0.7; g.beginPath();
+            for (var pv = 0.16; pv < H * 0.42; pv += 0.17) seg3(g, S, b, [u, pv, 0], [u, pv, D]);
+            g.stroke();
+          }
           g.strokeStyle = css(c.timber); g.lineCap = 'butt';
           g.lineWidth = c.kw * 2.6; g.beginPath();
           for (var w = 0; w <= D + 0.01; w += D / Math.max(2, Math.round(D / 1.8))) seg3(g, S, b, [u, 0, w], [u, H, w]);
@@ -2096,7 +2261,7 @@
     S.nearSide = r() < 0.5 ? -1 : 1;
     S.cornerSide = -S.nearSide;
     [-1, 1].forEach(function (side) {
-      var z = side === S.nearSide ? r.range(2.4, 3.6) : r.range(5, 8);
+      var z = side === S.nearSide ? r.range(3.2, 4.4) : r.range(4.5, 6.5);
       if (side !== S.nearSide) gaps.push({ side: side, z0: 1, z1: z, near: true });
       while (z < S.zEnd) {
         if (z > 6 && r() < (p.kind === 'hamlet' ? 0.4 : 0.22)) { var gl = r.range(2.5, 6); gaps.push({ side: side, z0: z, z1: z + gl }); z += gl; continue; }
@@ -2340,8 +2505,9 @@
     block(g, S, proj(S, h, [[doorU - 0.2, 0.02, -0.7], [doorU + dw + 0.2, 0.02, -0.7], [doorU + dw + 0.2, 0.02, -0.08], [doorU - 0.2, 0.02, -0.08]]), stone, c.key, c.kw);
     if (lit) { // warm light thrown out onto the ground: one flat block
       var reach = 4.5;
-      g.fillStyle = css(ink.light, snowy ? 0.5 : 0.38);
+      g.fillStyle = css(ink.light, snowy ? 0.24 : 0.16);   // two printed steps: a faint long throw, a stronger pool at the sill
       poly(g, proj(S, h, [[doorU, 0.01, -0.06], [doorU + dw, 0.01, -0.06], [doorU + dw + 1.6, 0.01, -reach], [doorU - 1.2, 0.01, -reach]])); g.fill();
+      poly(g, proj(S, h, [[doorU, 0.01, -0.06], [doorU + dw, 0.01, -0.06], [doorU + dw + 0.7, 0.01, -2.0], [doorU - 0.55, 0.01, -2.0]])); g.fill();
       // and the doorway figure's shadow in it
       g.fillStyle = css(mixc(c.dark, ink.light, 0.3), 0.55);
       var sx = doorU + dw * 0.5;

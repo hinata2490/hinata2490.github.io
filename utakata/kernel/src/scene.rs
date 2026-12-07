@@ -483,6 +483,10 @@ pub fn kind_key(k: EventKind) -> &'static str {
         Confided => "confided",
         Credit => "credit",
         Sojourn => "sojourn",
+        Attempt => "attempt",
+        Experiment => "experiment",
+        Matter => "matter",
+        Pact => "pact",
     }
 }
 
