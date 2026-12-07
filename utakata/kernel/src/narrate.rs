@@ -1332,6 +1332,7 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
                 format!("{span}続いた食糧不足は、ついに飢饉となった。{pl}では弱い者から倒れていく。")
             }
         }
+        Deed | Recognized | Remembrance | Promised | SpellTaught | Suspected | Confided | Credit | Sojourn | Attempt | Experiment | Matter | Pact => mage_event(w, ev, &at),
     }
 }
 
@@ -3032,7 +3033,7 @@ fn mage_event(w: &World, ev: &Event, at: &str) -> String {
         }
         Sojourn => format!("{at}{}がやって来た。", traveller(w, ev.a.max(0) as u8)),
         Attempt => {
-            let c = crate::magic::Comp::unpack(ev.a);
+            let c = crate::model::Comp::unpack(ev.a & 0x7f_ffff);
             let seen = match crate::magic::Outcome::from_code(ev.b) {
                 crate::magic::Outcome::Collapsed => match c.quantity {
                     crate::magic::Q_WATER => "空に雲が寄り、すぐにほどけて散った",
