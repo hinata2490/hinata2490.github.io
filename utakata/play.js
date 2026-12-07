@@ -66,26 +66,112 @@ function hashStr(str) {
 
 // ════════════════════════════════════════════════════════════════════ カーネルとの往復
 
-const worker = new Worker('worker.js');
-let seq = 0;
-const pending = new Map();
-worker.onmessage = (e) => {
-  const { id, res, error } = e.data;
-  const p = pending.get(id);
-  pending.delete(id);
-  if (!p) return;
-  if (error) p.reject(new Error(error)); else p.resolve(res);
+// ふつうは worker.js（同じ場所の kernel.wasm を読む）。それが使えない置き場所（サンドボックスの iframe など）では、
+// kernel.wasm.js（同じ中身を文字にしたもの）を script で読み、その場で作った worker か、ページ自身で動かす。
+function bindKernel(instance) {
+  const ex = instance.exports;
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const panicMessage = () => dec.decode(new Uint8Array(ex.memory.buffer, ex.uk_panic_ptr(), ex.uk_panic_len()));
+  return (request) => {
+    const bytes = enc.encode(JSON.stringify(request));
+    const ptr = ex.uk_alloc(bytes.length);
+    new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+    let len;
+    try { len = ex.uk_call(ptr, bytes.length); } catch (e) { throw new Error(`kernel panic: ${panicMessage() || e.message}`); }
+    ex.uk_free(ptr, bytes.length);
+    return JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, ex.uk_out_ptr(), len)));
+  };
+}
+function inlineWorkerMain() {
+  let call = null;
+  const waiting = [];
+  onmessage = async (e) => {
+    if (e.data && e.data.wasm) {
+      const { instance } = await WebAssembly.instantiate(e.data.wasm, {});
+      call = bindKernel(instance);
+      for (const m of waiting.splice(0)) onmessage({ data: m });
+      return;
+    }
+    if (!call) { waiting.push(e.data); return; }
+    const { id, req } = e.data;
+    try { postMessage({ id, res: call(req) }); } catch (err) { postMessage({ id, error: String(err && err.message || err) }); }
+  };
+}
+
+const Kernel = {
+  seq: 0, pending: new Map(), post: null, bytes: null, mode: null,
+  receive(d) {
+    const p = this.pending.get(d.id);
+    this.pending.delete(d.id);
+    if (!p) return;
+    if (d.error) p.reject(new Error(d.error)); else p.resolve(d.res);
+  },
+  failAll(msg) { for (const p of this.pending.values()) p.reject(new Error(msg)); this.pending.clear(); },
+  /** worker.js で動くか、短く確かめる。 */
+  tryFileWorker() {
+    return new Promise((resolve) => {
+      let w;
+      try { w = new Worker('worker.js'); } catch (e) { resolve(null); return; }
+      const t = setTimeout(() => { try { w.terminate(); } catch (e) { /* */ } resolve(null); }, 20000);
+      w.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); clearTimeout(t); try { w.terminate(); } catch (er) { /* */ } resolve(null); };
+      w.onmessage = (e) => {
+        clearTimeout(t);
+        if (e.data && e.data.id === 0 && e.data.res && e.data.res.ok) {
+          w.onmessage = (ev) => this.receive(ev.data);
+          w.onerror = (ev) => this.failAll((ev && ev.message) || 'worker error');
+          resolve(w);
+        } else { try { w.terminate(); } catch (er) { /* */ } resolve(null); }
+      };
+      w.postMessage({ id: 0, req: { cmd: 'ping' } });
+    });
+  },
+  loadInlineBytes() {
+    return new Promise((resolve, reject) => {
+      if (window.UTAKATA_KERNEL_B64) { resolve(); return; }
+      const sc = document.createElement('script');
+      sc.src = 'kernel.wasm.js';
+      sc.onload = () => resolve();
+      sc.onerror = () => reject(new Error('kernel.wasm.js を読み込めませんでした'));
+      document.head.append(sc);
+    }).then(() => {
+      const b = atob(window.UTAKATA_KERNEL_B64);
+      const u = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+      window.UTAKATA_KERNEL_B64 = null;
+      return u;
+    });
+  },
+  async start() {
+    const w = await this.tryFileWorker();
+    if (w) { this.mode = 'worker'; this.post = (m) => w.postMessage(m); return; }
+    this.bytes = await this.loadInlineBytes();
+    try {
+      const src = `'use strict';\n${bindKernel.toString()}\n(${inlineWorkerMain.toString()})();`;
+      const bw = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      bw.onmessage = (e) => this.receive(e.data);
+      bw.onerror = (e) => this.failAll((e && e.message) || 'worker error');
+      bw.postMessage({ wasm: this.bytes.slice().buffer });
+      this.mode = 'inline-worker';
+      this.post = (m) => bw.postMessage(m);
+    } catch (e) {
+      const { instance } = await WebAssembly.instantiate(this.bytes, {});
+      const call = bindKernel(instance);
+      this.mode = 'page';
+      this.post = (m) => setTimeout(() => {
+        try { this.receive({ id: m.id, res: call(m.req) }); } catch (err) { this.receive({ id: m.id, error: String(err && err.message || err) }); }
+      }, 0);
+    }
+  },
 };
-worker.onerror = (e) => {
-  for (const p of pending.values()) p.reject(new Error(e.message || 'worker error'));
-  pending.clear();
-};
+Kernel.ready = Kernel.start();
+
 function ask(req) {
-  return new Promise((resolve, reject) => {
-    const id = ++seq;
-    pending.set(id, { resolve, reject });
-    worker.postMessage({ id, req });
-  }).then((r) => {
+  return Kernel.ready.then(() => new Promise((resolve, reject) => {
+    const id = ++Kernel.seq;
+    Kernel.pending.set(id, { resolve, reject });
+    Kernel.post({ id, req });
+  })).then((r) => {
     if (!r.ok) throw new Error(r.error);
     return r;
   });
@@ -94,8 +180,9 @@ function ask(req) {
 /** kernel.wasm の指紋。カーネルが書き換えられたかを、正直に見分けるため。 */
 async function kernelDigest() {
   try {
-    const buf = await (await fetch('kernel.wasm')).arrayBuffer();
-    if (crypto && crypto.subtle) {
+    await Kernel.ready;
+    const buf = Kernel.bytes ? Kernel.bytes.buffer : await (await fetch('kernel.wasm')).arrayBuffer();
+    if (window.crypto && crypto.subtle) {
       const d = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
       return Array.from(d.slice(0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
     }
@@ -126,6 +213,11 @@ const G = {
   canSave: true,
 };
 
+/** この窓で、旅を覚えておけるか（サンドボックスの iframe などでは覚えられない）。 */
+function storageWorks() {
+  try { const k = SAVE_KEY + '.probe'; localStorage.setItem(k, '1'); localStorage.removeItem(k); return true; } catch (e) { return false; }
+}
+
 function readSave() {
   try { return JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { return null; }
 }
@@ -134,7 +226,7 @@ function writeSave() {
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       v: 1, seed: G.seed, digest: G.digest, journal: G.journal, hash: G.hash,
       day: G.sum ? G.sum.day : null, date: G.sum ? G.sum.date : null,
-      deeds: G.deeds, met: G.met, seen: G.seen, attempt: G.attempt || null,
+      deeds: G.deeds, met: G.met, seen: G.seen,
     }));
     G.canSave = true;
   } catch (e) { G.canSave = false; }
@@ -161,8 +253,6 @@ async function refresh(opts) {
     try { G.labels[id] = (await ask({ cmd: 'person', id })).label; } catch (e) { /* 呼び名がなくても名で呼ぶ */ }
   }
   try { G.courts = (await ask({ cmd: 'court' })).courts || []; } catch (e) { G.courts = []; }
-  // 夜更けに刃物を持って来た者があった（カーネルの出来事の文から。跡をたどれるのはそのあと）
-  for (const x of [...(G.scene.today || []), ...(G.scene.recent || [])]) if (x.kind === 'court' && /刃物/.test(x.text)) G.attempt = G.attempt || { day: x.day };
   if (!G.grimoire || (opts && opts.grimoire)) G.grimoire = (await ask({ cmd: 'grimoire' })).grimoire;
 }
 
@@ -216,8 +306,8 @@ function wantPicture() {
   if (G.talking) shot = 'threshold';
   const falling = ['rain', 'snow', 'hail'].includes(sky.falling) ? sky.falling : null;
   const weather = falling === 'rain' ? 'rain' : falling === 'hail' ? 'hail' : season === 'winter' ? 'snow' : 'clear';
-  // いま傷んでいる畑：その年に打たれ（fields.struck_by）、まだ立ち直っていない（scene.trouble）
-  const damage = fields.struck_by && sc.trouble ? fields.struck_by : null;
+  // いま傷んでいる畑：その年に打たれ（fields.struck_by）、まだ立ち直っていない（fields.recovered でない）
+  const damage = fields.struck_by && !fields.recovered ? fields.struck_by : null;
   const marks = sc.marks || [];
   return {
     set: artSetFor(sp), shot, season, time, weather, falling,
@@ -1186,7 +1276,7 @@ function figurePeople() {
 function envoys() {
   const out = [];
   for (const c of G.courts || []) {
-    if (!c.answers || !c.answers.length || c.awaiting === 'none') continue;
+    if (!(c.answer_texts || []).length || c.awaiting === 'none') continue;
     const realm = (G.map.realms || []).find((r) => r.id === c.realm);
     const away = c.awaiting === 'audience' && !(realm && realm.capital === here());
     if (away) continue;
@@ -1270,7 +1360,7 @@ function renderVerbs() {
   const minor = [
     ['look', 'あたりを見る', () => { setShot('street'); lookAround(); }],
     ['hour', PASS_WORD[sc.slot_key || sc.slot] || '時を待つ', () => passHour()],
-    G.attempt && !G.attempt.done ? ['trace', '跡をたどる', () => followTrail()] : null,
+    (sc.attempts || []).some((a) => a.trail) ? ['trace', '跡をたどる', () => followTrail()] : null,
     ['graves', '墓地を歩く', () => walkGraves()],
     sc.shrine ? ['pray', '祠へ', () => openPray()] : null,
     ['notes', '覚え書き', () => openNotebook()],
@@ -1328,8 +1418,7 @@ async function passHour() {
   } finally { G.busy = false; }
 }
 
-/** 宮廷・組合の使いに応える：会話として。答えはカーネルの court.answers（言葉はカーネルの ANSWERS と同じ）。 */
-const ANSWER_WORD = { go: '参上する', refuse: '丁重に断る', stall: '返事を先に延ばす', lie: 'ただの薬草売りだと言う', serve: '仕える', bargain: '条件をつけて引き受ける', leave: 'この国を出る', threaten: '力の片鱗を見せて、手を引けと告げる', accept: '縁組みを受ける' };
+/** 宮廷・組合の使いに応える：会話として。答えとその言葉はカーネルの court.answer_texts。 */
 function meetCourt(c, label) {
   if (G.busy) return;
   G.talking = { court: c.realm, label };
@@ -1338,8 +1427,7 @@ function meetCourt(c, label) {
   const kids = [h('div', { class: 'speaker-head' }, h('p', { class: 'speaker', text: label }))];
   for (const l of c.lines || []) kids.push(para(l, 'spoken'));
   const box = h('div', { class: 'choices' });
-  for (const k of c.answers) {
-    const text = c.awaiting === 'task' && k === 'accept' ? '引き受ける' : c.awaiting === 'task' && k === 'refuse' ? 'できぬと断る' : (ANSWER_WORD[k] || k);
+  for (const { key: k, text } of c.answer_texts || []) {
     box.append(h('button', {
       type: 'button', class: 'choice', 'data-key': k,
       onclick: guard(async () => {
@@ -1367,16 +1455,8 @@ async function followTrail() {
   leaveTalk();
   G.busy = true;
   try {
-    let r;
-    try { r = await act({ cmd: 'trace' }); } catch (e) {
-      const m = String(e && e.message || e);
-      const begin = m.match(/trail begins in (.+)$/), lives = m.match(/^(.+) lives in (.+)$/);
-      passage([para(begin ? `跡は、${begin[1]}から始まっている。` : lives ? `${lives[1]}は、${lives[2]}に住んでいる。` : 'ここでは、跡はたどれない。', 'quiet')]);
-      return;
-    }
-    passage([h('p', { class: 'kicker', text: '跡をたどる' }), ...r.lines.map((l) => para(l, 'spoken'))], 'talk');
-    if (r.done) G.attempt.done = true;
-    writeSave();
+    const r = await act({ cmd: 'trace' });
+    passage([h('p', { class: 'kicker', text: '跡をたどる' }), ...r.lines.map((l) => para(l, r.stopped ? 'quiet' : 'spoken'))], 'talk');
     await refresh();
     renderVerbs();
   } finally { G.busy = false; }
@@ -1753,7 +1833,8 @@ async function release() {
   const wit = r.witnesses || [];
   kids.push(para(wit.length ? `見ていたのは、${wit.slice(0, 4).map((p) => labelFor(p.id, p.name)).join('、')}${wit.length > 4 ? `、ほか${kan(wit.length - 4)}人` : ''}。` : '誰も見ていなかった。', 'quiet'));
   kids.push(para(r.mana.self_words, 'sense-line'));
-  if (G.dev) kids.push(h('pre', { class: 'devline', text: `outcome ${r.outcome} drawn ${r.drawn} land ${r.land_drawn} self ${r.mana.self} land ${r.mana.land}` }));
+  G.lastAside = r.chronicle_omniscient || null;
+  if (G.dev) kids.push(h('pre', { class: 'devline', text: `outcome ${r.outcome} drawn ${r.drawn} land ${r.land_drawn} self ${r.mana.self} land ${r.mana.land}${r.chronicle_omniscient ? ' · aside: ' + r.chronicle_omniscient : ''}` }));
   kids.push(h('p', { class: 'note-link' }, h('button', { type: 'button', class: 'link', onclick: () => openNotebook(), text: '覚え書きに、一行増えた。' })));
   passage(kids, 'cast');
   renderAll();
@@ -1943,7 +2024,6 @@ async function passTime(req) {
   const lines = [];
   if (r.observations) for (const o of r.observations.slice(-3)) lines.push({ text: o, cls: 'obs' });
   if (r.yours) for (const y of r.yours.slice(0, 4)) lines.push({ text: y.text, cls: 'yours' });
-  for (const x of r.news || []) if (x.kind === 'court' && /刃物/.test(x.text)) G.attempt = G.attempt || { day: x.day };
   const news = pickNews(r.news || [], yearsPassed);
   for (const n of news) lines.push({ text: n.text, date: yearsPassed > 360 ? n.date.split(' ')[0] : null });
   const list = h('div', { class: 'v-news' });
@@ -2285,8 +2365,9 @@ async function opening(seed) {
   vi.replaceChildren(
     h('p', { class: 'title', text: 'うたかた' }),
     h('p', { class: 'v-line breathe', text: '世界を生んでいる。' }),
+    G.canSave ? null : h('p', { class: 'v-line quiet forget', text: 'この窓では、旅のことは残らない。閉じれば、はじめからになる。' }),
   );
-  G.seed = seed; G.journal = []; G.deeds = []; G.met = {}; G.seen = {}; G.attempt = null;
+  G.seed = seed; G.journal = []; G.deeds = []; G.met = {}; G.seen = {};
   try {
     await ask({ cmd: 'new', seed });
     G.journal.push({ cmd: 'new', seed });
@@ -2355,7 +2436,7 @@ async function resume(save) {
   const vi = $('#veil-inner');
   const status = h('p', { class: 'v-line breathe', text: '世界を思い出している。' });
   vi.replaceChildren(h('p', { class: 'title', text: 'うたかた' }), status);
-  G.seed = save.seed; G.deeds = save.deeds || []; G.met = save.met || {}; G.seen = save.seen || {}; G.attempt = save.attempt || null;
+  G.seed = save.seed; G.deeds = save.deeds || []; G.met = save.met || {}; G.seen = save.seen || {};
   const journal = save.journal || [];
   const changed = save.digest && G.digest && save.digest !== G.digest;
   let broke = null;
@@ -2437,6 +2518,7 @@ async function renderDev() {
     o.grasp ? 'grasp ' + o.grasp.map((g) => `${g.topic}:${g.level}`).join(' ') : '',
     o.theory_season !== undefined ? `theory season ${JSON.stringify(o.theory_season)} / actual ${JSON.stringify(o.actual_season)} · anomaly ${o.anomaly}` : '',
     'about you: ' + (G.scene.about_you || []).slice(0, 8).map((a) => `${given(a.name)} r${a.regard} a${a.awe} f${a.fear}${a.saw ? ' saw' : ''}`).join(' · '),
+    G.lastAside ? 'last deed, omniscient: ' + G.lastAside : '',
     'shot ' + JSON.stringify(Stage.want && { set: Stage.want.set, shot: Stage.want.shot, season: Stage.want.season, time: Stage.want.time, weather: Stage.want.weather }),
   ].filter(Boolean);
   box.replaceChildren(h('p', { class: 'dev-head', text: 'のぞき窓（作り手用・` で閉じる）' }), ...rows.map((r) => h('p', { text: r })));
@@ -2473,8 +2555,9 @@ window.addEventListener('resize', () => {
   cv.width = Math.round(innerWidth * (devicePixelRatio || 1)); cv.height = Math.round(innerHeight * (devicePixelRatio || 1));
   Painter.paint(cv, { shot: 'approach', season: 'summer', time: 'dusk', weather: 'clear', terrain: 'mountain', kind: 'village', households: 60, seed: 1 });
   $('#pic').append(cv);
+  G.canSave = storageWorks();
   G.digest = await kernelDigest();
-  const save = readSave();
+  const save = G.canSave ? readSave() : null;
   if (save && save.v === 1 && save.seed && Array.isArray(save.journal) && save.journal.length) await resume(save);
   else {
     const q = location.search.match(/[?&]seed=(\d+)/);
