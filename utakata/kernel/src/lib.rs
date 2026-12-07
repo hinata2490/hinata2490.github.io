@@ -6,8 +6,21 @@
 //! model that *voices* people) only read from it and submit validated actions.
 
 pub mod api;
+pub mod economy;
+pub mod events;
+pub mod households;
+pub mod ids;
+pub mod life;
+pub mod metrics;
+pub mod model;
+pub mod names;
+pub mod narrate;
 pub mod num;
+pub mod purposes;
 pub mod rng;
+pub mod scene;
 pub mod time;
+pub mod world;
+pub mod worldgen;
 
 mod abi;

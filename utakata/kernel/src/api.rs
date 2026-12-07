@@ -2,19 +2,48 @@
 //! later the game engine) can do to a world goes through [`Session::handle`]:
 //! one JSON request in, one JSON response out. Responses are always an object
 //! with `"ok": true|false`; failures carry `"error"`.
+//!
+//! Commands (all take `{"cmd": "<name>", ...}`):
+//! `ping`, `new`, `step`, `summary`, `map`, `settlement`, `people`, `person`,
+//! `chronicle`, `search`, `state_hash`, `save`, `load`, `metrics`,
+//! `calendar`, `travel`, `wait`, `scene`, `graveyard`.
+//! Shapes are additive-only: fields may be added later, never changed.
 
-use serde_json::{json, Value};
+use crate::economy;
+use crate::events::{Event, EventKind};
+use crate::ids::*;
+use crate::metrics;
+use crate::model::*;
+use crate::narrate::{self as n, RefStyle};
+use crate::scene;
+use crate::time::*;
+use crate::world::{World, PREROLL_YEARS};
+use crate::worldgen;
+use serde_json::{json, Map, Value};
+use std::io::Write;
 
 /// Kernel API version. Bump when a command or response shape changes incompatibly.
 pub const API_VERSION: u32 = 1;
 
+/// Longest single `step` / `wait` (a hundred years).
+pub const MAX_STEP_DAYS: i64 = 36_000;
+const STEP_EVENT_CAP: usize = 200;
+const NEWS_CAP: usize = 200;
+
 /// One host session: holds at most one world.
 #[derive(Default)]
-pub struct Session {}
+pub struct Session {
+    world: Option<World>,
+}
 
 impl Session {
     pub fn new() -> Session {
         Session::default()
+    }
+
+    /// The world, for native tools and tests.
+    pub fn world(&self) -> Option<&World> {
+        self.world.as_ref()
     }
 
     /// Handle one request. Never panics on malformed input.
@@ -27,11 +56,72 @@ impl Session {
     }
 
     fn dispatch(&mut self, req: &Value) -> Value {
-        match req.get("cmd").and_then(Value::as_str) {
-            Some("ping") => json!({ "ok": true, "kernel": "utakata", "api": API_VERSION }),
-            Some(other) => fail(format!("unknown cmd: {other}")),
-            None => fail("request needs a string field \"cmd\"".to_string()),
+        let cmd = match req.get("cmd").and_then(Value::as_str) {
+            Some(c) => c,
+            None => return fail("request needs a string field \"cmd\"".to_string()),
+        };
+        let result = match cmd {
+            "ping" => return json!({ "ok": true, "kernel": "utakata", "api": API_VERSION }),
+            "new" => self.cmd_new(req),
+            "load" => self.cmd_load(req),
+            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" => match self.world.as_mut() {
+                None => Err("no world yet: send {\"cmd\":\"new\",\"seed\":1} first".to_string()),
+                Some(w) => match cmd {
+                    "step" => cmd_step(w, req),
+                    "summary" => Ok(summary(w)),
+                    "map" => Ok(cmd_map(w)),
+                    "settlement" => cmd_settlement(w, req),
+                    "people" => cmd_people(w, req),
+                    "person" => cmd_person(w, req),
+                    "chronicle" => cmd_chronicle(w, req),
+                    "search" => cmd_search(w, req),
+                    "state_hash" => Ok(json!({ "hash": state_hash(w) })),
+                    "save" => serde_json::to_string(w).map(|data| json!({ "data": data })).map_err(|e| format!("save failed: {e}")),
+                    "metrics" => Ok(cmd_metrics(w, req)),
+                    "calendar" => cmd_calendar(w, req),
+                    "travel" => cmd_travel(w, req),
+                    "wait" => cmd_wait(w, req),
+                    "scene" => cmd_scene(w, req),
+                    _ => cmd_graveyard(w, req),
+                },
+            },
+            other => Err(format!("unknown cmd: {other}")),
+        };
+        match result {
+            Ok(Value::Object(mut m)) => {
+                m.insert("ok".to_string(), Value::Bool(true));
+                Value::Object(m)
+            }
+            Ok(other) => json!({ "ok": true, "result": other }),
+            Err(e) => fail(e),
         }
+    }
+
+    fn cmd_new(&mut self, req: &Value) -> Result<Value, String> {
+        let seed = match req.get("seed") {
+            None | Some(Value::Null) => 1,
+            Some(Value::Number(x)) => x.as_u64().ok_or("seed must be a non-negative integer")?,
+            Some(Value::String(s)) => s.trim().parse::<u64>().map_err(|_| "seed must be a decimal u64".to_string())?,
+            Some(_) => return Err("seed must be a number or a decimal string".to_string()),
+        };
+        let preroll = match opt_int(req, "preroll_years")? {
+            Some(y) if (20..=400).contains(&y) => y as i32,
+            Some(_) => return Err("preroll_years must be 20..=400".to_string()),
+            None => PREROLL_YEARS,
+        };
+        let w = worldgen::generate_with(seed, preroll);
+        let out = summary(&w);
+        self.world = Some(w);
+        Ok(out)
+    }
+
+    fn cmd_load(&mut self, req: &Value) -> Result<Value, String> {
+        let data = req.get("data").and_then(Value::as_str).ok_or("load needs a string field \"data\" (from save)")?;
+        let mut w: World = serde_json::from_str(data).map_err(|e| format!("load failed: {e}"))?;
+        w.after_load();
+        let out = summary(&w);
+        self.world = Some(w);
+        Ok(out)
     }
 }
 
@@ -40,17 +130,742 @@ pub fn fail(message: String) -> Value {
     json!({ "ok": false, "error": message })
 }
 
+// ----- the state hash -------------------------------------------------------------------------------
+
+struct Fnv(u64);
+
+impl Write for Fnv {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let mut h = self.0;
+        for &b in buf {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = h;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 64-bit FNV-1a over the canonical serde_json bytes of the whole world
+/// (every person, household, settlement, the full log and the queue), as 16
+/// hex digits. Streamed: no copy of the state is built.
+pub fn state_hash(w: &World) -> String {
+    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+    serde_json::to_writer(&mut h, w).expect("hashing cannot fail");
+    format!("{:016x}", h.0)
+}
+
+// ----- argument helpers -------------------------------------------------------------------------------
+
+fn opt_int(req: &Value, key: &str) -> Result<Option<i64>, String> {
+    match req.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(x)) => x.as_i64().map(Some).ok_or(format!("{key} must be an integer")),
+        Some(Value::String(s)) => s.trim().parse::<i64>().map(Some).map_err(|_| format!("{key} must be an integer")),
+        Some(_) => Err(format!("{key} must be an integer")),
+    }
+}
+
+fn need_int(req: &Value, key: &str) -> Result<i64, String> {
+    opt_int(req, key)?.ok_or(format!("missing field \"{key}\""))
+}
+
+fn settle_arg(w: &World, v: i64) -> Result<SettleId, String> {
+    if v < 0 || v as usize >= w.settlements.len() {
+        Err(format!("no settlement {v} (there are {})", w.settlements.len()))
+    } else {
+        Ok(SettleId(v as u16))
+    }
+}
+
+/// Settlement named by `key`, or where the player stands.
+fn settle_or_here(w: &World, req: &Value, key: &str) -> Result<SettleId, String> {
+    match opt_int(req, key)? {
+        Some(v) => settle_arg(w, v),
+        None => Ok(w.player.loc),
+    }
+}
+
+fn person_arg(w: &World, v: i64) -> Result<PersonId, String> {
+    if v < 0 || v as usize >= w.persons.len() {
+        Err(format!("no person {v}"))
+    } else {
+        Ok(PersonId(v as u32))
+    }
+}
+
+// ----- stable keys ----------------------------------------------------------------------------------
+
+pub fn occ_key(o: Occupation) -> &'static str {
+    use Occupation::*;
+    match o {
+        Child => "child",
+        Farmer => "farmer",
+        Herder => "herder",
+        Hunter => "hunter",
+        Fisher => "fisher",
+        Woodcutter => "woodcutter",
+        Miller => "miller",
+        Smith => "smith",
+        Carpenter => "carpenter",
+        Weaver => "weaver",
+        Brewer => "brewer",
+        Merchant => "merchant",
+        Healer => "healer",
+        ShrineKeeper => "shrine_keeper",
+        Guard => "guard",
+        Clerk => "clerk",
+        Laborer => "laborer",
+        Apprentice => "apprentice",
+        Elder => "elder",
+    }
+}
+
+fn settle_kind_key(k: SettleKind) -> &'static str {
+    match k {
+        SettleKind::Hamlet => "hamlet",
+        SettleKind::Village => "village",
+        SettleKind::Town => "town",
+    }
+}
+
+fn terrain_key(t: Terrain) -> &'static str {
+    match t {
+        Terrain::Plain => "plain",
+        Terrain::Hill => "hill",
+        Terrain::Forest => "forest",
+        Terrain::Coast => "coast",
+        Terrain::River => "river",
+        Terrain::Mountain => "mountain",
+    }
+}
+
+fn terrain_name(t: Terrain) -> &'static str {
+    match t {
+        Terrain::Plain => "平野",
+        Terrain::Hill => "丘陵",
+        Terrain::Forest => "森",
+        Terrain::Coast => "海辺",
+        Terrain::River => "川辺",
+        Terrain::Mountain => "山あい",
+    }
+}
+
+fn cause_key(c: DeathCause) -> &'static str {
+    match c {
+        DeathCause::OldAge => "old_age",
+        DeathCause::Illness => "illness",
+        DeathCause::Childbirth => "childbirth",
+        DeathCause::Hunger => "hunger",
+        DeathCause::Cold => "cold",
+        DeathCause::Drowning => "drowning",
+        DeathCause::Fall => "fall",
+        DeathCause::Mishap => "mishap",
+    }
+}
+
+fn cause_name(c: DeathCause) -> &'static str {
+    match c {
+        DeathCause::OldAge => "老衰",
+        DeathCause::Illness => "病",
+        DeathCause::Childbirth => "お産",
+        DeathCause::Hunger => "飢え",
+        DeathCause::Cold => "寒さ",
+        DeathCause::Drowning => "水の事故",
+        DeathCause::Fall => "転落",
+        DeathCause::Mishap => "不慮の事故",
+    }
+}
+
+fn health_key(p: &Person) -> &'static str {
+    if p.died.is_some() {
+        return "dead";
+    }
+    if p.left.is_some() {
+        return "gone";
+    }
+    match p.health {
+        Health::Well => "well",
+        Health::Frail => "frail",
+        Health::Ill { .. } => "ill",
+        Health::Failing { .. } => "failing",
+        Health::Bedridden { .. } => "bedridden",
+    }
+}
+
+const WEALTH_KEYS: [&str; 4] = ["poor", "modest", "comfortable", "rich"];
+const WEALTH_NAMES: [&str; 4] = ["貧しい", "つましい", "ゆとりがある", "裕福"];
+
+// ----- shared row builders ---------------------------------------------------------------------------
+
+fn sid(s: SettleId) -> Value {
+    if s.is_some() {
+        json!(s.0)
+    } else {
+        Value::Null
+    }
+}
+
+/// `{id, name, alive}` or null.
+fn pref(w: &World, p: PersonId) -> Value {
+    if p.is_none() {
+        return Value::Null;
+    }
+    let x = w.p(p);
+    json!({ "id": p.0, "name": n::full_name(w, p), "alive": x.died.is_none() })
+}
+
+fn prefs(w: &World, ps: &[PersonId]) -> Value {
+    Value::Array(ps.iter().filter(|p| p.is_some()).map(|&p| pref(w, p)).collect())
+}
+
+/// One chronicle row.
+fn event_row(w: &World, ev: &Event) -> Value {
+    json!({
+        "id": ev.id.0,
+        "day": ev.day,
+        "date": n::date_text(ev.day),
+        "sig": ev.sig,
+        "kind": scene::kind_key(ev.kind),
+        "place": sid(ev.place),
+        "place_name": if ev.place.is_some() { Value::String(n::sname(w, ev.place)) } else { Value::Null },
+        "text": n::render_event_with(w, ev, true),
+        "actors": ev.people().map(|p| p.0).collect::<Vec<u32>>(),
+    })
+}
+
+fn player_json(w: &World) -> Value {
+    let loc = w.player.loc;
+    json!({
+        "settlement": loc.0,
+        "name": n::sname(w, loc),
+        "arrived": w.player.arrived,
+        "days_here": w.day - w.player.arrived,
+    })
+}
+
+pub fn summary(w: &World) -> Value {
+    let d = Date::from_day(w.day);
+    let (mut b, mut dd, mut m) = (0, 0, 0);
+    for s in &w.settlements {
+        b += s.year_births;
+        dd += s.year_deaths;
+        m += s.year_marriages;
+    }
+    json!({
+        "seed": w.seed.to_string(),
+        "day": w.day,
+        "date": n::date_text(w.day),
+        "year": World::era_year(w.day),
+        "month": d.month,
+        "month_name": n::month_name(w.day),
+        "day_of_month": d.day,
+        "season": n::season_name(season_of(w.day)),
+        "era": n::ERA_NAME,
+        "play_start": w.play_start,
+        "play_days": w.day - w.play_start,
+        "play_years": (w.day - w.play_start) / DAYS_PER_YEAR,
+        "population": w.population(),
+        "settlements": w.settlements.len(),
+        "households": w.settlements.iter().map(|s| s.households.len()).sum::<usize>(),
+        "persons_ever": w.persons.len(),
+        "events": w.log.len(),
+        "births_ytd": b,
+        "deaths_ytd": dd,
+        "marriages_ytd": m,
+        "player": player_json(w),
+    })
+}
+
+// ----- commands -----------------------------------------------------------------------------------------
+
+fn days_arg(req: &Value) -> Result<i32, String> {
+    let days = opt_int(req, "days")?.unwrap_or(1);
+    if !(0..=MAX_STEP_DAYS).contains(&days) {
+        return Err(format!("days must be 0..={MAX_STEP_DAYS}"));
+    }
+    Ok(days as i32)
+}
+
+fn cmd_step(w: &mut World, req: &Value) -> Result<Value, String> {
+    let days = days_arg(req)?;
+    let first = w.log.len();
+    w.step(days);
+    let notable: Vec<&Event> = w.log.events[first..].iter().filter(|e| e.sig >= 2).collect();
+    let omitted = notable.len().saturating_sub(STEP_EVENT_CAP);
+    let rows: Vec<Value> = notable[omitted..].iter().map(|e| event_row(w, e)).collect();
+    Ok(json!({ "day": w.day, "date": n::date_text(w.day), "events": rows, "omitted": omitted }))
+}
+
+fn cmd_map(w: &World) -> Value {
+    let settlements: Vec<Value> = w
+        .settlements
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id.0,
+                "name": n::settle_name(s),
+                "bare_name": s.name,
+                "kind": settle_kind_key(s.kind),
+                "x": s.x,
+                "y": s.y,
+                "realm": s.realm.0,
+                "culture": s.culture,
+                "terrain": terrain_key(s.terrain),
+                "pop": s.residents.len(),
+                "households": s.households.len(),
+                "prosperity": s.prosperity,
+                "shortage": s.shortage_since.is_some(),
+                "here": s.id == w.player.loc,
+            })
+        })
+        .collect();
+    let routes: Vec<Value> = w.routes.iter().map(|r| json!({ "a": r.a.0, "b": r.b.0, "days": r.days })).collect();
+    let realms: Vec<Value> = w.realms.iter().map(|r| json!({ "id": r.id.0, "name": r.name, "capital": r.capital.0 })).collect();
+    json!({ "settlements": settlements, "routes": routes, "realms": realms, "player": player_json(w), "width": 1000, "height": 1000 })
+}
+
+fn food_status(w: &World, s: SettleId) -> Value {
+    let st = w.s(s);
+    let weeks = economy::weeks_of_food(w, s);
+    let to_harvest = economy::weeks_to_harvest(w, s);
+    let (key, text) = if st.shortage_since.is_some() {
+        ("shortage", "蔵は底を見せ、どの家も粥を薄くしている。")
+    } else if weeks < to_harvest {
+        ("low", "蓄えは次の刈り入れまでもつかどうかというところだ。")
+    } else if weeks >= to_harvest + 30 {
+        ("ample", "蔵には十分な蓄えがある。")
+    } else {
+        ("enough", "蓄えは次の刈り入れまで足りている。")
+    };
+    json!({ "weeks": weeks, "weeks_to_harvest": to_harvest, "status": key, "text": text, "shortage_since": st.shortage_since })
+}
+
+fn weather_json(w: &World, s: SettleId) -> Value {
+    let st = w.s(s);
+    // only weather that has shown itself is anyone's knowledge
+    let shown = w.log.get(st.weather_event).filter(|e| year_of(e.day) == year_of(w.day));
+    let known = shown.map(|e| scene::kind_key(e.kind));
+    let hard_winter = st.hard_winter_until >= w.day && w.log.get(st.winter_event).is_some();
+    json!({
+        "known": known,
+        "since": shown.map(|e| e.day),
+        "hard_winter": hard_winter,
+        "text": scene::sky_line(w, s),
+    })
+}
+
+fn cmd_settlement(w: &World, req: &Value) -> Result<Value, String> {
+    let s = settle_arg(w, need_int(req, "id")?)?;
+    let st = w.s(s);
+    let now = w.day;
+    let (mut children, mut youths, mut adults, mut elders, mut male, mut female) = (0, 0, 0, 0, 0, 0);
+    for &r in &st.residents {
+        let p = w.p(r);
+        match p.age_on(now) {
+            0..=11 => children += 1,
+            12..=15 => youths += 1,
+            16..=59 => adults += 1,
+            _ => elders += 1,
+        }
+        if p.sex == Sex::Male {
+            male += 1;
+        } else {
+            female += 1;
+        }
+    }
+    let (have, learning) = economy::trade_counts(w, s);
+    let mut trades: Vec<Value> = Vec::new();
+    for occ in Occupation::ALL {
+        let i = occ.code() as usize;
+        if occ.is_working() && (have[i] > 0 || learning[i] > 0) {
+            trades.push(json!({ "occupation": occ_key(occ), "name": n::occ_name(occ, Sex::Male), "count": have[i], "apprentices": learning[i] }));
+        }
+    }
+    let pop = st.residents.len() as i32;
+    let missing: Vec<Value> = economy::essential(st, pop).into_iter().filter(|o| have[o.code() as usize] == 0).map(|o| json!({ "occupation": occ_key(o), "name": n::occ_name(o, Sex::Male) })).collect();
+    let mut classes = [0; 4];
+    for &h in &st.households {
+        classes[economy::wealth_class(w, h) as usize] += 1;
+    }
+    let recent: Vec<Value> = {
+        let mut ids: Vec<EventId> = w.log.at(s).iter().rev().copied().filter(|&e| w.log.events[e.ix()].sig >= 2).take(12).collect();
+        ids.reverse();
+        ids.iter().map(|&e| event_row(w, &w.log.events[e.ix()])).collect()
+    };
+    let years = opt_int(req, "history_years")?.unwrap_or(60).clamp(0, 1000) as usize;
+    let skip = st.history.len().saturating_sub(years);
+    let history: Vec<Value> = st.history[skip..]
+        .iter()
+        .map(|r| json!({ "year": r.year + crate::world::ERA_OFFSET, "pop": r.pop, "births": r.births, "deaths": r.deaths, "marriages": r.marriages, "harvest": r.harvest, "prosperity": r.prosperity }))
+        .collect();
+    // notable residents: the eldest, the best hand of each craft, the head of the wealthiest house
+    let mut notable: Vec<Value> = Vec::new();
+    let mut seen: Vec<PersonId> = Vec::new();
+    let mut add = |p: PersonId, role: String, notable: &mut Vec<Value>| {
+        if p.is_some() && !seen.contains(&p) {
+            seen.push(p);
+            notable.push(json!({ "id": p.0, "name": n::full_name(w, p), "age": w.age(p), "role": role }));
+        }
+    };
+    if let Some(&eldest) = st.residents.iter().min_by_key(|&&r| (w.p(r).born, r)) {
+        add(eldest, format!("{}の最年長", n::kind_word(st)), &mut notable);
+    }
+    for occ in Occupation::ALL {
+        if !occ.is_craft() {
+            continue;
+        }
+        let best = st.residents.iter().copied().filter(|&r| w.p(r).occupation == occ).max_by_key(|&r| (w.p(r).skill, std::cmp::Reverse(r)));
+        if let Some(b) = best {
+            let n_of = have[occ.code() as usize];
+            let role = if n_of > 1 { format!("腕利きの{}", n::occ_name(occ, w.p(b).sex)) } else { format!("{}でただひとりの{}", n::kind_word(st), n::occ_name(occ, w.p(b).sex)) };
+            add(b, role, &mut notable);
+        }
+    }
+    if let Some(&rich) = st.households.iter().max_by_key(|&&h| (w.h(h).wealth / w.h(h).members.len().max(1) as i32, std::cmp::Reverse(h))) {
+        add(w.h(rich).head, "いちばん裕福な家の主".to_string(), &mut notable);
+    }
+    let neighbours: Vec<Value> = w.neighbours(s).into_iter().map(|(o, d)| json!({ "id": o.0, "name": n::sname(w, o), "days": d })).collect();
+    let realm = &w.realms[st.realm.0 as usize % w.realms.len().max(1)];
+    Ok(json!({
+        "id": s.0,
+        "name": n::settle_name(st),
+        "long_name": n::sname_long(w, s),
+        "bare_name": st.name,
+        "kind": settle_kind_key(st.kind),
+        "terrain": terrain_key(st.terrain),
+        "terrain_name": terrain_name(st.terrain),
+        "realm": { "id": realm.id.0, "name": realm.name },
+        "culture": st.culture,
+        "founded_year": World::era_year(st.founded),
+        "population": pop,
+        "households": st.households.len(),
+        "age_bands": { "children": children, "youths": youths, "adults": adults, "elders": elders },
+        "sexes": { "male": male, "female": female },
+        "trades": trades,
+        "missing_trades": missing,
+        "food": food_status(w, s),
+        "weather": weather_json(w, s),
+        "prosperity": st.prosperity,
+        "plots": st.plots_total,
+        "capacity": st.capacity,
+        "wealth_classes": { "poor": classes[0], "modest": classes[1], "comfortable": classes[2], "rich": classes[3] },
+        "year_to_date": { "births": st.year_births, "deaths": st.year_deaths, "marriages": st.year_marriages },
+        "graves": st.graves.len(),
+        "recent": recent,
+        "history": history,
+        "notable": notable,
+        "neighbours": neighbours,
+        "here": s == w.player.loc,
+    }))
+}
+
+fn person_row(w: &World, r: PersonId) -> Value {
+    let p = w.p(r);
+    let alive = p.died.is_none();
+    let hh_head = p.household.is_some() && w.h(p.household).head == r && p.present();
+    json!({
+        "id": r.0,
+        "name": n::full_name(w, r),
+        "given": p.given,
+        "age": w.age(r),
+        "sex": if p.sex == Sex::Male { "m" } else { "f" },
+        "occupation": occ_key(p.occupation),
+        "occupation_name": occupation_name(p),
+        "household": if p.household.is_some() { json!(p.household.0) } else { Value::Null },
+        "head": hh_head,
+        "alive": alive,
+    })
+}
+
+/// 鍛冶屋 / 鍛冶屋見習い / 隠居 / 子ども
+fn occupation_name(p: &Person) -> String {
+    match p.occupation {
+        Occupation::Apprentice => format!("{}見習い", n::occ_name(p.trade, p.sex)),
+        o => n::occ_name(o, p.sex).to_string(),
+    }
+}
+
+fn cmd_people(w: &World, req: &Value) -> Result<Value, String> {
+    let s = settle_or_here(w, req, "settlement")?;
+    let offset = opt_int(req, "offset")?.unwrap_or(0).max(0) as usize;
+    let limit = opt_int(req, "limit")?.unwrap_or(100).clamp(1, 2000) as usize;
+    let sort = req.get("sort").and_then(Value::as_str).unwrap_or("id");
+    let mut ids: Vec<PersonId> = w.s(s).residents.clone();
+    match sort {
+        "id" => {}
+        "age" => ids.sort_by_key(|&r| (w.p(r).born, r)),
+        "name" => ids.sort_by(|&a, &b| (n::full_name(w, a), a).cmp(&(n::full_name(w, b), b))),
+        "occupation" => ids.sort_by_key(|&r| (w.p(r).occupation.code(), r)),
+        "household" => ids.sort_by_key(|&r| (w.p(r).household, w.h(w.p(r).household).head != r, w.p(r).born, r)),
+        other => return Err(format!("unknown sort \"{other}\" (id, age, name, occupation, household)")),
+    }
+    let rows: Vec<Value> = ids.iter().skip(offset).take(limit).map(|&r| person_row(w, r)).collect();
+    Ok(json!({ "settlement": s.0, "name": n::sname(w, s), "total": ids.len(), "offset": offset, "rows": rows }))
+}
+
+fn cmd_person(w: &World, req: &Value) -> Result<Value, String> {
+    let id = person_arg(w, need_int(req, "id")?)?;
+    let p = w.p(id);
+    let now = w.day;
+    let died = p.died.map(|d| {
+        let c = p.death_cause.unwrap_or(DeathCause::Illness);
+        json!({ "day": d, "date": n::date_text(d), "cause": cause_key(c), "cause_name": cause_name(c), "age": p.age_on(d) })
+    });
+    let household = if p.household.is_some() {
+        let h = w.h(p.household);
+        let class = economy::wealth_class(w, p.household) as usize;
+        let members: Vec<Value> = h
+            .members
+            .iter()
+            .map(|&m| {
+                let relation = if m == id { Some("本人".to_string()) } else { n::kin_label(w, id, m) };
+                json!({ "id": m.0, "name": n::full_name(w, m), "alive": w.p(m).died.is_none(), "age": w.age(m), "relation": relation })
+            })
+            .collect();
+        json!({
+            "id": h.id.0,
+            "live": h.dissolved.is_none(),
+            "head": pref(w, h.head),
+            "members": members,
+            "wealth": h.wealth,
+            "wealth_class": WEALTH_KEYS[class],
+            "wealth_class_name": WEALTH_NAMES[class],
+            "plots": h.plots,
+        })
+    } else {
+        Value::Null
+    };
+    let t = p.traits;
+    let pregnancy = match p.pregnancy {
+        Some(pg) if p.present() && w.showing(&pg) => json!({ "due_month": n::month_name(pg.due) }),
+        _ => Value::Null,
+    };
+    let betrothed = if p.present() && p.betrothed.is_some() { json!({ "to": pref(w, p.betrothed), "wedding_day": p.wedding_day, "wedding_date": n::date_text(p.wedding_day) }) } else { Value::Null };
+    let health_since = match p.health {
+        Health::Ill { since, .. } | Health::Bedridden { since, .. } | Health::Failing { since, .. } if p.present() => Some(since),
+        _ => None,
+    };
+    let mut out = Map::new();
+    let mut put = |k: &str, v: Value| {
+        out.insert(k.to_string(), v);
+    };
+    put("id", json!(id.0));
+    put("name", json!(n::full_name(w, id)));
+    put("given", json!(p.given));
+    put("house", json!(w.house_name(p.house)));
+    put("born_house", json!(w.house_name(p.born_house)));
+    put("sex", json!(if p.sex == Sex::Male { "m" } else { "f" }));
+    put("alive", json!(p.died.is_none()));
+    put("left", json!(p.left.map(|d| json!({ "day": d, "date": n::date_text(d) }))));
+    put("label", json!(n::person_ref(w, id, RefStyle::Trade, p.died.or(p.left).unwrap_or(now))));
+    put("age", json!(p.age_on(p.died.or(p.left).unwrap_or(now))));
+    put("born", json!({ "day": p.born, "date": n::date_text(p.born), "place": sid(p.born_in), "place_name": n::sname(w, p.born_in) }));
+    put("died", json!(died));
+    put("home", json!({ "id": p.home.0, "name": n::sname(w, p.home) }));
+    put("household", household);
+    put("mother", pref(w, p.mother));
+    put("father", pref(w, p.father));
+    put("spouse", pref(w, p.spouse));
+    put("betrothed", betrothed);
+    put("children", prefs(w, &p.children));
+    put("siblings", prefs(w, &w.siblings(id)));
+    put("occupation", json!(occ_key(p.occupation)));
+    put("occupation_name", json!(occupation_name(p)));
+    put("trade", json!(occ_key(p.trade)));
+    put("skill", json!(p.skill));
+    put("adult", json!(p.adult));
+    put("culture", json!(p.culture));
+    put("traits", json!({ "sociable": t.sociable, "kind": t.kind, "bold": t.bold, "diligent": t.diligent, "honest": t.honest, "traditional": t.traditional }));
+    put("traits_text", json!(n::traits_text(t)));
+    put("health", json!({ "state": health_key(p), "text": n::health_text(w, id), "since": health_since }));
+    put("with_child", pregnancy);
+    put("biography", json!(n::biography(w, id)));
+    put("epitaph", if p.died.is_some() { json!(n::epitaph(w, id)) } else { Value::Null });
+    put("events", json!(p.life.len()));
+    Ok(Value::Object(out))
+}
+
+fn cmd_chronicle(w: &World, req: &Value) -> Result<Value, String> {
+    let since = opt_int(req, "since_event")?;
+    let limit = opt_int(req, "limit")?.unwrap_or(100).clamp(1, 1000) as usize;
+    let settlement = match opt_int(req, "settlement")? {
+        Some(v) => Some(settle_arg(w, v)?),
+        None => None,
+    };
+    let person = match opt_int(req, "person")? {
+        Some(v) => Some(person_arg(w, v)?),
+        None => None,
+    };
+    let min_sig = opt_int(req, "min_sig")?.unwrap_or(if person.is_some() { 0 } else { 2 }).clamp(0, 9) as u8;
+    let floor = since.unwrap_or(0).max(0) as u32;
+    let keep = |ev: &Event| ev.id.0 >= floor && ev.sig >= min_sig && settlement.map_or(true, |s| ev.place == s || (ev.kind == EventKind::Moved && ev.a == s.0 as i32)) && person.map_or(true, |p| ev.people().any(|x| x == p));
+    // the narrowest index available, ascending ids
+    let all: Vec<EventId>;
+    let ids: &[EventId] = if let Some(p) = person {
+        &w.p(p).life
+    } else if let Some(s) = settlement {
+        w.log.at(s)
+    } else if min_sig >= 2 {
+        &w.log.notable
+    } else {
+        all = (floor as usize..w.log.len()).map(EventId::from_ix).collect();
+        &all
+    };
+    let start = ids.partition_point(|e| e.0 < floor);
+    let matching: Vec<&Event> = ids[start..].iter().map(|&e| &w.log.events[e.ix()]).filter(|e| keep(e)).collect();
+    let total = matching.len();
+    // paging forward from `since_event` returns the oldest `limit`; otherwise the newest `limit`
+    let page: &[&Event] = if since.is_some() { &matching[..total.min(limit)] } else { &matching[total.saturating_sub(limit)..] };
+    let rows: Vec<Value> = page.iter().map(|e| event_row(w, e)).collect();
+    let next = if since.is_some() && total > limit { page.last().map(|e| e.id.0 + 1) } else { Some(w.log.len() as u32) };
+    Ok(json!({ "events": rows, "total": total, "omitted": total - page.len(), "next_event": next }))
+}
+
+fn cmd_search(w: &World, req: &Value) -> Result<Value, String> {
+    let text = req.get("text").and_then(Value::as_str).ok_or("search needs a string field \"text\"")?.trim();
+    if text.is_empty() {
+        return Err("search text is empty".to_string());
+    }
+    let limit = opt_int(req, "limit")?.unwrap_or(50).clamp(1, 500) as usize;
+    let mut total = 0;
+    let mut rows: Vec<Value> = Vec::new();
+    // the living first, then the dead, newest first
+    let mut hits: Vec<PersonId> = Vec::new();
+    for p in &w.persons {
+        if p.given.contains(text) || n::full_name(w, p.id).contains(text) {
+            hits.push(p.id);
+        }
+    }
+    hits.sort_by_key(|&h| (w.p(h).died.is_some() || w.p(h).left.is_some(), std::cmp::Reverse(w.p(h).born), h));
+    for h in hits {
+        total += 1;
+        if rows.len() < limit {
+            let p = w.p(h);
+            let end = p.died.or(p.left);
+            rows.push(json!({
+                "id": h.0,
+                "name": n::full_name(w, h),
+                "alive": p.died.is_none(),
+                "present": p.present(),
+                "age": p.age_on(end.unwrap_or(w.day)),
+                "born_year": World::era_year(p.born),
+                "died_year": p.died.map(World::era_year),
+                "home": p.home.0,
+                "home_name": n::sname(w, p.home),
+                "label": n::person_ref(w, h, RefStyle::Trade, end.unwrap_or(w.day)),
+            }));
+        }
+    }
+    Ok(json!({ "total": total, "rows": rows }))
+}
+
+fn cmd_metrics(w: &World, req: &Value) -> Value {
+    // default window: since play began, or (while play is young and the
+    // ratios would be noise) the last sixty years
+    let default_from = if w.day - w.play_start >= 30 * DAYS_PER_YEAR { w.play_start } else { w.day - 60 * DAYS_PER_YEAR };
+    let from = opt_int(req, "from_day").ok().flatten().map(|d| d as i32).unwrap_or(default_from).clamp(0, w.day);
+    let m = metrics::metrics(w, from);
+    json!({ "metrics": m, "report": metrics::report(&m), "band_failures": metrics::band_failures(&m) })
+}
+
+fn cmd_calendar(w: &World, req: &Value) -> Result<Value, String> {
+    let s = settle_or_here(w, req, "settlement")?;
+    let days = opt_int(req, "days")?.unwrap_or(30).clamp(1, 720) as i32;
+    Ok(json!({ "day": w.day, "date": n::date_text(w.day), "settlement": s.0, "name": n::sname(w, s), "days": days, "entries": scene::calendar(w, s, days) }))
+}
+
+fn scene_json(w: &World, s: SettleId) -> Value {
+    serde_json::to_value(scene::scene(w, s)).unwrap_or(Value::Null)
+}
+
+fn cmd_scene(w: &World, req: &Value) -> Result<Value, String> {
+    let s = settle_or_here(w, req, "settlement")?;
+    Ok(scene_json(w, s))
+}
+
+fn cap_news(mut news: Vec<scene::News>) -> (Vec<scene::News>, usize) {
+    let total = news.len();
+    let mut floor = 1;
+    while news.len() > NEWS_CAP && floor < 4 {
+        floor += 1;
+        news.retain(|x| x.sig >= floor);
+    }
+    if news.len() > NEWS_CAP {
+        news.drain(..news.len() - NEWS_CAP);
+    }
+    let omitted = total - news.len();
+    (news, omitted)
+}
+
+fn cmd_wait(w: &mut World, req: &Value) -> Result<Value, String> {
+    let days = days_arg(req)?;
+    let from = w.day;
+    let here = w.player.loc;
+    w.step(days);
+    let (news, omitted) = cap_news(scene::news_between(w, here, from, w.day));
+    Ok(json!({ "day": w.day, "date": n::date_text(w.day), "settlement": here.0, "name": n::sname(w, here), "news": news, "omitted": omitted }))
+}
+
+fn cmd_travel(w: &mut World, req: &Value) -> Result<Value, String> {
+    let to = settle_arg(w, need_int(req, "to")?)?;
+    let from = w.player.loc;
+    if to == from {
+        return Err("already there".to_string());
+    }
+    let days = match w.neighbours(from).into_iter().find(|&(o, _)| o == to) {
+        Some((_, d)) => d as i32,
+        None => {
+            let reachable: Vec<String> = w.neighbours(from).into_iter().map(|(o, d)| format!("{} ({}: {}日)", o.0, n::sname(w, o), d)).collect();
+            return Err(format!("no direct road from {} to {}; roads lead to: {}", n::sname(w, from), n::sname(w, to), reachable.join(", ")));
+        }
+    };
+    let left = w.day;
+    w.player.travelling = Some(Travel { from, to, arrive_day: left + days });
+    w.step(days);
+    w.player.travelling = None;
+    w.player.loc = to;
+    w.player.arrived = w.day;
+    let road = scene::road_notes(w, from, to, left);
+    Ok(json!({
+        "from": from.0,
+        "from_name": n::sname(w, from),
+        "to": to.0,
+        "to_name": n::sname(w, to),
+        "days": days,
+        "day": w.day,
+        "date": n::date_text(w.day),
+        "road": road,
+        "scene": scene_json(w, to),
+    }))
+}
+
+fn cmd_graveyard(w: &World, req: &Value) -> Result<Value, String> {
+    let s = settle_or_here(w, req, "settlement")?;
+    let offset = opt_int(req, "offset")?.unwrap_or(0).max(0) as usize;
+    let limit = opt_int(req, "limit")?.unwrap_or(50).clamp(1, 500) as usize;
+    let (total, graves) = scene::graveyard(w, s, offset, limit);
+    Ok(json!({ "settlement": s.0, "name": n::sname(w, s), "total": total, "offset": offset, "graves": graves }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn call(s: &mut Session, req: &str) -> Value {
+        serde_json::from_str(&s.handle(req)).unwrap()
+    }
+
     #[test]
     fn ping_and_errors() {
         let mut s = Session::new();
-        let v: Value = serde_json::from_str(&s.handle(r#"{"cmd":"ping"}"#)).unwrap();
+        let v = call(&mut s, r#"{"cmd":"ping"}"#);
         assert_eq!(v["ok"], true);
         assert_eq!(v["api"], API_VERSION);
-        for bad in ["", "{", "[]", r#"{"cmd":1}"#, r#"{"cmd":"nope"}"#] {
+        for bad in ["", "{", "[]", r#"{"cmd":1}"#, r#"{"cmd":"nope"}"#, r#"{"cmd":"summary"}"#, r#"{"cmd":"new","seed":-1}"#, r#"{"cmd":"new","seed":"x"}"#] {
             let v: Value = serde_json::from_str(&s.handle(bad)).unwrap();
             assert_eq!(v["ok"], false, "{bad}");
             assert!(v["error"].is_string());
