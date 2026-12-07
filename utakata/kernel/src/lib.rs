@@ -14,6 +14,7 @@ pub mod life;
 pub mod lore;
 pub mod mage;
 pub mod magic;
+pub mod talk;
 pub mod metrics;
 pub mod mind;
 pub mod model;

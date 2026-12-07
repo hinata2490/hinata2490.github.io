@@ -2156,6 +2156,15 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
         let last = healed[healed.len() - 1].day;
         items.push((last, 57, format!("薬師として、重い病に倒れた者を{}人、床から立ち直らせた。", kanji(healed.len() as i32))));
     }
+    // a child born after the father's death is told before it, not after the end
+    if let Some(d) = p.died {
+        for it in items.iter_mut() {
+            if it.0 > d {
+                it.0 = d;
+                it.1 = 0;
+            }
+        }
+    }
     items.sort_by_key(|x| (x.0, x.1));
     let mut out: Vec<String> = items.into_iter().map(|x| x.2).collect();
     if p.present() {
