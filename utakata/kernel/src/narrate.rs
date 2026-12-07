@@ -2197,7 +2197,13 @@ pub fn epitaph(w: &World, id: PersonId) -> String {
     let place = sname(w, p.home);
     if age < 1 {
         let months = (died - p.born) / 30;
-        return if months < 1 { "生まれてひと月も経たずに世を去った。".to_string() } else { format!("生まれて{}か月で世を去った。", kanji(months)) };
+        // an infant's stone still says what year it was, when the year had a name
+        let year = match p.death_cause {
+            Some(DeathCause::Plague) => "流行り病の年に、",
+            Some(DeathCause::Hunger) => "飢えの年に、",
+            _ => "",
+        };
+        return if months < 1 { format!("{year}生まれてひと月も経たずに世を去った。") } else { format!("{year}生まれて{}か月で世を去った。", kanji(months)) };
     }
     let parent = if p.father.is_some() { p.father } else { p.mother };
     if age < 16 {

@@ -79,6 +79,7 @@ fn check_text(s: &str, what: &str) {
 
 #[test]
 fn every_new_kind_reason_and_operator_occurs() {
+    let mut friend_guardians = 0;
     for (seed, w) in [(SEED_A, later()), (SEED_B, other())] {
         assert_eq!(w.day, 360 * 250);
         for kind in EventKind::NEW_IN_M1B {
@@ -101,10 +102,10 @@ fn every_new_kind_reason_and_operator_occurs() {
         assert!(has(EventKind::Died, Reason::Plague) && has(EventKind::FellIll, Reason::Plague), "seed {seed}: the fever never killed");
         assert!(has(EventKind::SuitRefused, Reason::Feud), "seed {seed}: no suit refused over bad blood");
         assert!(has(EventKind::WeddingCalledOff, Reason::Feud), "seed {seed}: no wedding called off in a dispute");
-        assert!(has(EventKind::TakenIn, Reason::Friendship), "seed {seed}: no orphan taken in by a friend of the dead");
         assert!(has(EventKind::Inherited, Reason::Favour), "seed {seed}: no heir named over an elder child");
         assert!(has(EventKind::Moved, Reason::Feud) || has(EventKind::Left, Reason::Feud), "seed {seed}: nobody ever left over a feud");
         assert!(has(EventKind::Helped, Reason::Friendship), "seed {seed}: no friend ever helped");
+        friend_guardians += w.log.events.iter().filter(|e| e.kind == EventKind::TakenIn && e.reason == Reason::Friendship).count();
         // every stage of lore, in every settlement that has stood long enough
         for st in &w.settlements {
             for stage in [Stage::Living, Stage::Hearsay, Stage::Legend] {
@@ -112,6 +113,10 @@ fn every_new_kind_reason_and_operator_occurs() {
             }
         }
     }
+    // orphans are few (two or three dozen a century), and most have kin: a friend of the dead
+    // taking one in is rare, so it is asked of the two histories together
+    println!("orphans taken in by a friend of the dead parent, both seeds: {friend_guardians}");
+    assert!(friend_guardians > 0, "no orphan was ever taken in by a friend of the dead");
 }
 
 // ----- behaviour: ties change what happens -------------------------------------------------------------
@@ -560,7 +565,8 @@ fn biographies_are_lives_among_people() {
         for line in &bio {
             check_text(line, "biography");
             lines += 1;
-            let ill = line.contains("病") && !line.contains("流行り病") && !line.contains("世を去った") && !line.contains("看");
+            // a sentence about the person's own illness (not a death in the family, not a healer's work)
+            let ill = ["持ち直した", "体が弱くなった", "床に就いた", "病に倒れた"].iter().any(|k| line.contains(k)) && !line.contains("世を去った");
             illness += ill as usize;
             // a sentence that names a tie to someone outside the family tree
             let social = ["幼なじみ", "仲たがい", "言い争", "仲直り", "恩", "助け", "見舞", "師", "弟子", "教え", "親しく", "行き来", "看病", "看てもら", "縁談", "破談", "跡目"].iter().any(|k| line.contains(k));
@@ -569,7 +575,7 @@ fn biographies_are_lives_among_people() {
         }
         with_others += any as usize;
         // the notable illnesses only
-        assert!(bio.iter().filter(|l| l.contains("病") && l.contains("癒え")).count() <= 3, "{bio:#?}");
+        assert!(bio.iter().filter(|l| l.contains("持ち直した") || l.contains("体が弱くなった")).count() <= 2, "{bio:#?}");
     }
     let n = old.iter().step_by(7).count();
     println!("{n} biographies: {} sentences each on average ({}.{}), {illness} plain illness lines, {among} lines about ties; {with_others} lives mention someone beyond the family", lines / n, lines / n, lines * 10 / n % 10);

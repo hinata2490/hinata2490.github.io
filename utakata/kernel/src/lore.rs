@@ -98,6 +98,8 @@ pub fn promote(w: &World, ev: &mut Event, rarity: u8) {
     match ev.kind {
         // the expected death of one of the old, soon after another like it
         Died if ev.sig == 2 && ev.b >= 60 && matches!(DeathCause::from_code(ev.a), DeathCause::OldAge | DeathCause::Illness) && since.map_or(false, |d| d <= 120) => ev.sig = 1,
+        // a wedding in a place that held another within the season (towns, mostly)
+        Married if ev.sig == 2 && since.map_or(false, |d| d <= 90) => ev.sig = 1,
         // the place's first new smith (weaver, healer…) in ten years, or the last one laying down the tools
         FinishedApprenticeship | Retired if ev.sig == 1 && rarity >= 10 && Occupation::from_code(ev.a).is_craft() => ev.sig = 2,
         Arrived if ev.sig == 1 && rarity >= 5 => ev.sig = 2,

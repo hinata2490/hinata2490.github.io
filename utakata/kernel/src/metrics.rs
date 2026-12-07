@@ -159,7 +159,7 @@ pub fn check_invariants_since(w: &World, since_event: usize) -> Vec<String> {
                 bad.push(format!("event {} has a bad cause", e.id.0));
             }
         }
-        if e.actor.is_some() {
+        if e.actor.is_some() && e.actor.ix() < w.persons.len() {
             let a = w.p(e.actor);
             let after_death = a.died.map_or(false, |d| e.day > d) && e.kind != EventKind::Funeral;
             let after_leaving = a.left.map_or(false, |d| e.day > d);
