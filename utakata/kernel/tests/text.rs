@@ -209,9 +209,9 @@ fn scenes_are_rich_and_clean() {
             assert!(share >= 45, "{}: the elf hamlet with 5 or more items on only {share}% of days", w.settlements[s].name);
         } else if (60..160).contains(&pop) {
             hamlets += 1;
-            // ("most days"; 75 held in the history before the world premises, where this
-            // hamlet happened to carry a long feud; in the present history it has none)
-            assert!(share >= 60, "{}: a hamlet with 5 or more items on only {share}% of days", w.settlements[s].name);
+            // ("most days": the hamlet's own small work — births, herds, stores, lost things,
+            // boundary quarrels settled — fills the days a feud once filled)
+            assert!(share >= 75, "{}: a hamlet with 5 or more items on only {share}% of days", w.settlements[s].name);
         } else if (200..400).contains(&pop) {
             villages += 1;
             // (about 6 a day before M1b; 8.5 or more is still clearly more, and leaves room for one history to differ from another)

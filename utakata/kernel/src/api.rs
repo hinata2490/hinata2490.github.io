@@ -89,7 +89,7 @@ impl Session {
             "ping" => return json!({ "ok": true, "kernel": "utakata", "api": API_VERSION }),
             "new" => self.cmd_new(req),
             "load" => self.cmd_load(req),
-            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" | "persona" | "grimoire" | "magic" | "compose" | "cast" | "study" | "analyse" | "notebook" | "save_working" | "talk" | "say" | "pray" | "accept" | "dwell" | "mages" | "court" | "trace" => match self.world.as_mut() {
+            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" | "persona" | "grimoire" | "magic" | "compose" | "cast" | "study" | "analyse" | "notebook" | "save_working" | "talk" | "say" | "pray" | "accept" | "dwell" | "mages" | "court" | "trace" | "route" | "pass" => match self.world.as_mut() {
                 None => Err("no world yet: send {\"cmd\":\"new\",\"seed\":1} first".to_string()),
                 Some(w) => match cmd {
                     "step" => cmd_step(w, req),
@@ -126,6 +126,8 @@ impl Session {
                     "mages" => cmd_mages(w, req),
                     "court" => cmd_court(w, req),
                     "trace" => cmd_trace(w),
+                    "route" => cmd_route(w, req),
+                    "pass" => cmd_pass(w, req),
                     _ => cmd_graveyard(w, req),
                 },
             },
@@ -425,6 +427,8 @@ pub fn summary(w: &World) -> Value {
         "month_name": n::month_name(w.day),
         "day_of_month": d.day,
         "season": n::season_name(season_of(w.day)),
+        "sky_state": crate::presence::sky(w, w.player.loc),
+        "slot_key": crate::mage::slot_key(w.player.slot),
         "era": n::ERA_NAME,
         "play_start": w.play_start,
         "play_days": w.day - w.play_start,
@@ -862,7 +866,19 @@ fn cmd_calendar(w: &World, req: &Value) -> Result<Value, String> {
 }
 
 fn scene_json(w: &World, s: SettleId) -> Value {
-    serde_json::to_value(scene::scene(w, s)).unwrap_or(Value::Null)
+    let mut v = serde_json::to_value(scene::scene(w, s)).unwrap_or(Value::Null);
+    if let Value::Object(m) = &mut v {
+        let slot = w.player.slot;
+        let about: Vec<Value> = w.s(s).residents.iter().copied().filter(|&p| w.present(p)).map(|p| json!({ "id": p.0, "name": n::full_name(w, p), "at": crate::presence::whereabouts(w, p, s, slot) })).collect();
+        let out: Vec<u32> = about.iter().filter(|a| !matches!(a["at"].as_str(), Some("home" | "bed" | "away" | "lodging"))).filter_map(|a| a["id"].as_u64().map(|x| x as u32)).collect();
+        m.insert("slot_key".into(), json!(crate::mage::slot_key(slot)));
+        m.insert("whereabouts".into(), json!(about));
+        m.insert("out_and_about".into(), json!(out));
+        m.insert("sky_state".into(), serde_json::to_value(crate::presence::sky(w, s)).unwrap_or(Value::Null));
+        m.insert("fields".into(), serde_json::to_value(crate::presence::fields(w, s)).unwrap_or(Value::Null));
+        m.insert("marks".into(), serde_json::to_value(crate::presence::marks(w, s)).unwrap_or(Value::Null));
+    }
+    v
 }
 
 fn cmd_scene(w: &World, req: &Value) -> Result<Value, String> {
@@ -962,6 +978,28 @@ fn cap_news(mut news: Vec<scene::News>) -> (Vec<scene::News>, usize) {
     (news, omitted)
 }
 
+/// Lets the hours pass: to the given time of day (morning, midday, evening,
+/// night), or to the next one. Past night it is the next day's morning (the
+/// world steps a day); a time already passed today is reached tomorrow.
+fn cmd_pass(w: &mut World, req: &Value) -> Result<Value, String> {
+    if w.player.travelling.is_some() {
+        return Err("on the road".into());
+    }
+    let cur = w.player.slot.min(3);
+    let want = match req.get("until").and_then(Value::as_str) {
+        Some(k) => mage::slot_from_key(k).ok_or("until: morning, midday, evening or night")?,
+        None => (cur + 1) % 4,
+    };
+    let from = w.day;
+    let here = w.player.loc;
+    if want <= cur {
+        w.step(1);
+    }
+    w.player.slot = want;
+    let (news, omitted) = cap_news(scene::news_between(w, here, from, w.day));
+    Ok(json!({ "day": w.day, "date": n::date_text(w.day), "slot": mage::slot_key(want), "days_passed": w.day - from, "news": news, "omitted": omitted, "scene": scene_json(w, here) }))
+}
+
 fn cmd_wait(w: &mut World, req: &Value) -> Result<Value, String> {
     let days = days_arg(req)?;
     let from = w.day;
@@ -971,11 +1009,47 @@ fn cmd_wait(w: &mut World, req: &Value) -> Result<Value, String> {
     Ok(json!({ "day": w.day, "date": n::date_text(w.day), "settlement": here.0, "name": n::sname(w, here), "news": news, "omitted": omitted }))
 }
 
+/// The legs of the shortest way by road from `from` to `to` (each: the place reached, and days on the road).
+fn route_legs(w: &World, from: SettleId, to: SettleId) -> Vec<(SettleId, i32)> {
+    let mut legs = Vec::new();
+    let mut at = from;
+    while at != to && legs.len() < 64 {
+        let Some((next, d)) = w.neighbours(at).into_iter().min_by_key(|&(o, d)| (d as i32 + w.travel_days[o.ix()][to.ix()] as i32, o)) else { break };
+        legs.push((next, d as i32));
+        at = next;
+    }
+    legs
+}
+
+/// The way by road to a place: the legs, and the days in all.
+fn cmd_route(w: &World, req: &Value) -> Result<Value, String> {
+    let to = settle_arg(w, need_int(req, "to")?)?;
+    let legs = route_legs(w, w.player.loc, to);
+    let total: i32 = legs.iter().map(|l| l.1).sum();
+    Ok(json!({ "from": w.player.loc.0, "to": to.0, "days": total, "legs": legs.iter().map(|&(s, d)| json!({ "to": s.0, "name": n::sname(w, s), "days": d })).collect::<Vec<_>>() }))
+}
+
 fn cmd_travel(w: &mut World, req: &Value) -> Result<Value, String> {
     let to = settle_arg(w, need_int(req, "to")?)?;
     let from = w.player.loc;
     if to == from {
         return Err("already there".to_string());
+    }
+    // with "route": true, a far place is reached leg by leg, arriving at each place on the way
+    if req.get("route").and_then(Value::as_bool).unwrap_or(false) && !w.neighbours(from).iter().any(|&(o, _)| o == to) {
+        let legs = route_legs(w, from, to);
+        let mut done = Vec::new();
+        let mut last = Value::Null;
+        for (next, _) in legs {
+            let r = cmd_travel(w, &json!({ "to": next.0 }))?;
+            done.push(json!({ "to": r["to"], "to_name": r["to_name"], "days": r["days"], "date": r["date"], "road": r["road"] }));
+            last = r;
+        }
+        let mut out = last;
+        out["from"] = json!(from.0);
+        out["from_name"] = json!(n::sname(w, from));
+        out["legs"] = json!(done);
+        return Ok(out);
     }
     let days = match w.neighbours(from).into_iter().find(|&(o, _)| o == to) {
         Some((_, d)) => d as i32,
@@ -1036,6 +1110,20 @@ mod tests {
 }
 
 // ----- the mage ------------------------------------------------------------------------------------
+
+/// A chronicle sentence split into what anyone could tell and the aside only the
+/// world knows (「（誰も知らないが、…）」), if any.
+fn split_aside(t: &str) -> (String, Option<String>) {
+    match t.find("（誰も知らないが、") {
+        Some(i) => {
+            let rest = &t[i..];
+            let end = rest.find('）').map_or(rest.len(), |j| j + '）'.len_utf8());
+            let aside = rest[..end].trim_start_matches('（').trim_end_matches('）').trim_start_matches("誰も知らないが、").to_string();
+            (format!("{}{}", &t[..i], &rest[end..]), Some(aside))
+        }
+        None => (t.to_string(), None),
+    }
+}
 
 fn working_json(c: &Comp) -> Value {
     json!({
@@ -1185,6 +1273,8 @@ fn cmd_cast(w: &mut World, req: &Value) -> Result<Value, String> {
         "seen": magic::outcome_text(w, &ob),
         "event": r.event.0,
         "chronicle": n::render_event(w, ev),
+        "chronicle_public": split_aside(&n::render_event(w, ev)).0,
+        "chronicle_omniscient": split_aside(&n::render_event(w, ev)).1,
         "witnesses": prefs(w, &ev.witnesses),
         "drawn": r.drawn,
         "land_drawn": r.land_drawn,
@@ -1295,6 +1385,13 @@ fn said_json(w: &World, s: &talk::Said) -> Value {
         "lines": s.lines,
         "choices": s.choices.iter().map(|c| json!({ "key": c.0, "text": c.1 })).collect::<Vec<_>>(),
         "offer": s.offer.as_ref().map(working_json),
+        "offer_target": s.offer.as_ref().map(|_| json!({
+            "person": s.offer_target.is_some().then(|| s.offer_target.0),
+            "person_name": s.offer_target.is_some().then(|| n::full_name(w, s.offer_target)),
+            "settlement": w.player.loc.0,
+            "for": s.offer_for,
+            "event": s.offer_event.is_some().then(|| s.offer_event.0),
+        })),
         "watch": s.watch,
         "ended": s.ended,
     })
@@ -1367,7 +1464,8 @@ fn cmd_pray(w: &mut World, req: &Value) -> Result<Value, String> {
         None => PersonId::NONE,
     };
     let here = w.player.loc;
-    let r = crate::powers::pray(w, crate::mage::PLAYER, here, ask, target, EventId::NONE);
+    let days = opt_int(req, "days")?.unwrap_or(1).clamp(1, 60) as i32;
+    let r = crate::powers::vigil(w, crate::mage::PLAYER, here, ask, target, EventId::NONE, days);
     let ev = &w.log.events[r.event.ix()];
     let mut out = json!({ "event": r.event.0, "text": n::render_event(w, ev), "day": w.day });
     if let Some(i) = r.offer {

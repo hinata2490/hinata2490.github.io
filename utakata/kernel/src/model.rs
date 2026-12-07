@@ -780,6 +780,9 @@ pub struct Household {
     pub craft: Option<Occupation>,
     pub founded: Day,
     pub dissolved: Option<Day>,
+    /// The day the house burned, while it stands burnt (the family lodges elsewhere meanwhile); 0 when it has a roof.
+    #[serde(default)]
+    pub burnt: Day,
     /// Deeds of the travelling mage done for this house: a family story (event ids).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tales: Vec<EventId>,

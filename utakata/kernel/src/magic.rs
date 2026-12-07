@@ -1862,6 +1862,7 @@ pub fn apply_by(w: &mut World, k: Caster, deed: EventId, c: &Comp, e: &Effects) 
                 let ev = w.ev(EventKind::Fire, s).sig(3).actor(head).a(loss).b(h.0 as i32).reason(Reason::Magic).cause(deed);
                 let fire = w.commit(ev);
                 w.sm(s).fire_event = fire;
+                w.hm(*h).burnt = w.day;
                 for &d in deaths {
                     if w.present(d) {
                         crate::life::die(w, d, DeathCause::Calamity, Reason::Magic, [fire, deed]);

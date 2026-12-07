@@ -20,15 +20,35 @@ fn go(w: &mut World, to: SettleId) {
 }
 
 /// A world where the traveller has just done a lasting working on a whole
-/// place in a town with a practitioner who perceives.
-fn seen(seed: u64) -> World {
+/// place in a town with a practitioner who perceives. `shape` sets who the
+/// people of the realm are before word reaches them (the scenario under test).
+fn seen_with(seed: u64, shape: impl Fn(&mut World, utakata_kernel::ids::RealmId)) -> World {
     let mut w = worldgen::generate(seed);
     let s = w.settlements.iter().filter(|s| s.culture < folk::ELF_CULTURE).find(|s| s.residents.iter().any(|&r| gift::gift(&w, r).map_or(false, |g| g.sight >= 45 && g.role != gift::R_PUPIL))).map(|s| s.id).unwrap();
     go(&mut w, s);
     w.step(2);
+    let realm = w.s(s).realm;
+    shape(&mut w, realm);
     let big = Comp::new(magic::O_ADD, magic::Q_GROWTH, magic::S_PLACE, magic::D_LASTING, 2);
     magic::cast(&mut w, big, magic::Args::default(), magic::How { venue: 2, slot: 1, ..Default::default() }).unwrap();
     w
+}
+
+fn seen(seed: u64) -> World {
+    seen_with(seed, |_, _| {})
+}
+
+/// The ruler of the realm (and every head who might come to rule it) is one who wants a strong mage near.
+fn eager(w: &mut World, realm: utakata_kernel::ids::RealmId) {
+    let cap = w.realms[realm.ix()].capital;
+    for h in w.s(cap).households.clone() {
+        let head = w.h(h).head;
+        if w.present(head) {
+            let t = &mut w.persons[head.ix()].traits;
+            t.bold = 80;
+            t.traditional = 0;
+        }
+    }
 }
 
 /// Every attempt on the traveller has a plot behind it, laid by a named
@@ -48,7 +68,7 @@ fn attempts_are_traceable(w: &World) {
 
 #[test]
 fn word_climbs_to_a_court_and_silence_is_watched_not_murdered() {
-    let mut w = seen(5);
+    let mut w = seen_with(5, eager);
     let mark = w.log.events.len();
     w.step(3 * 360);
     let ev = &w.log.events[mark..];
@@ -70,7 +90,7 @@ fn word_climbs_to_a_court_and_silence_is_watched_not_murdered() {
 #[test]
 fn a_summons_can_be_answered_and_each_answer_has_consequences() {
     let base = {
-        let mut w = seen(5);
+        let mut w = seen_with(5, eager);
         for _ in 0..40 {
             w.step(1);
             if w.player.pursuits.iter().any(|p| p.awaiting == court::A_SUMMONS) {
@@ -126,10 +146,31 @@ fn a_summons_can_be_answered_and_each_answer_has_consequences() {
 
 #[test]
 fn an_attempt_has_an_instigator_with_a_reason_and_a_trail() {
-    // seed 11: the court mage of the realm buries the news and, when the traveller takes service anyway, plots
-    let mut w = seen(11);
-    w.step(1);
-    let i = w.player.pursuits.iter().position(|p| p.status == court::S_DORMANT).expect("the court mage did not bury it");
+    // a court mage who is neither honest nor kind, and whose seat a stranger beyond them threatens,
+    // buries the news; when the traveller takes service anyway, they plot
+    let mut w = seen_with(5, |w, realm| {
+        if let Some(cm) = gift::court_of(w, realm) {
+            let t = &mut w.persons[cm.ix()].traits;
+            t.honest = -70;
+            t.kind = -40;
+            t.bold = 50;
+            // and one who can feel what they are told of
+            if let Some(g) = w.persons[cm.ix()].gift.as_mut() {
+                g.sight = g.sight.max(70);
+            }
+        }
+    });
+    let mut i = None;
+    for _ in 0..200 {
+        w.step(1);
+        i = w.player.pursuits.iter().position(|p| p.status == court::S_DORMANT);
+        if i.is_some() {
+            break;
+        }
+    }
+    let i = i.expect("the court mage did not bury it");
+    // the burying is in the record, kept from the ruler
+    assert!(w.log.events.iter().any(|e| e.kind == EventKind::Intrigue && e.a == court::BURIED));
     let realm = w.player.pursuits[i].realm;
     court::answer(&mut w, realm, "go").unwrap();
     let cap = w.realms[realm.ix()].capital;

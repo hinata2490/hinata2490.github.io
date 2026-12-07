@@ -1144,6 +1144,8 @@ fn kin_news(w: &World, p: PersonId) -> Option<String> {
             _ => {}
         }
     }
+    // an elf's own years: the long work, and the short-lived friends gone
+    own.extend(crate::elves::news(w, p, since));
     let kids: Vec<PersonId> = x.children.iter().copied().filter(|&c| w.p(c).born > since && w.present(c)).collect();
     if let Some(&c) = kids.first() {
         own.push(format!("{}が生まれた。あなたのことは、話にしか聞いていない子だ", w.p(c).given));
@@ -1224,6 +1226,27 @@ fn kin_news(w: &World, p: PersonId) -> Option<String> {
             parts.extend(taught.iter().take(1).cloned());
         }
     }
+    // an elf parent speaks of their own work too: it is what an elf's years are made of
+    if matches!(role, 0 | 1) && x.folk == crate::folk::ELF && parts.len() < 3 {
+        parts.extend(own.iter().take(1).cloned());
+    }
+    // no one says nothing changed while there is news to tell: they tell what is theirs, or what they heard
+    if parts.is_empty() {
+        let others_tell = |r: u8| w.player.kin.iter().any(|k| k.0 == r && k.1 != p && w.present(k.1) && w.p(k.1).home == home);
+        parts.extend(own.iter().take(1).cloned());
+        if parts.is_empty() {
+            parts.extend(taught.iter().take(1).cloned());
+        }
+        if parts.is_empty() && !others_tell(1) {
+            parts.extend(gone.iter().take(1).cloned());
+        }
+        if parts.is_empty() && !others_tell(0) {
+            parts.extend(place.iter().take(1).cloned());
+        }
+        if parts.is_empty() && (!gone.is_empty() || !place.is_empty()) {
+            parts.push("ほかのことは、もう聞いたでしょう。わたしのほうは、変わりなく暮らしていた".to_string());
+        }
+    }
     if parts.is_empty() {
         parts.push(match role {
             0 => "ここは何も変わらない。あなたが出ていった日のままよ".to_string(),
@@ -1290,6 +1313,12 @@ pub struct Said {
     pub choices: Vec<(String, String)>,
     /// A working the traveller thought of (for the client to `compose`/`cast`).
     pub offer: Option<Comp>,
+    /// Whom the offered working is for (a person), or NONE for the whole place.
+    pub offer_target: PersonId,
+    /// What the offered working answers: the trouble's key (plague, famine, ...) or "sick".
+    pub offer_for: String,
+    /// The event behind it (the trouble's, or the illness's onset), if any.
+    pub offer_event: EventId,
     /// A folk working the speaker would show (for `analyse`).
     pub watch: Option<String>,
     pub ended: bool,
@@ -1394,13 +1423,13 @@ pub fn talk(w: &mut World, p: PersonId) -> Result<Said, String> {
             }
             mage::meet(w, p);
             store(w, s.id, b.id, &cast);
-            Ok(Said { scene: s.id.to_string(), beat: b.id.to_string(), speaker: p.0, lines: vec![line], choices, offer: None, watch: None, ended: false })
+            Ok(Said { scene: s.id.to_string(), beat: b.id.to_string(), speaker: p.0, lines: vec![line], choices, offer: None, offer_target: PersonId::NONE, offer_for: String::new(), offer_event: EventId::NONE, watch: None, ended: false })
         }
         None => {
             let line = small_talk(w, p);
             mage::meet(w, p);
             w.player.conv = None;
-            Ok(Said { scene: "small_talk".to_string(), beat: String::new(), speaker: p.0, lines: vec![line], choices: Vec::new(), offer: None, watch: None, ended: true })
+            Ok(Said { scene: "small_talk".to_string(), beat: String::new(), speaker: p.0, lines: vec![line], choices: Vec::new(), offer: None, offer_target: PersonId::NONE, offer_for: String::new(), offer_event: EventId::NONE, watch: None, ended: true })
         }
     }
 }
@@ -1420,7 +1449,7 @@ pub fn say(w: &mut World, key: &str) -> Result<Said, String> {
         return Err(format!("not a choice now (one of {})", offered.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(", ")));
     }
     let ch = b.choices.iter().find(|c| c.key == key).unwrap();
-    let mut out = Said { scene: s.id.to_string(), beat: String::new(), speaker: cast.speaker.0, lines: Vec::new(), choices: Vec::new(), offer: None, watch: None, ended: false };
+    let mut out = Said { scene: s.id.to_string(), beat: String::new(), speaker: cast.speaker.0, lines: Vec::new(), choices: Vec::new(), offer: None, offer_target: PersonId::NONE, offer_for: String::new(), offer_event: EventId::NONE, watch: None, ended: false };
     for &a in ch.acts {
         act(w, a, &cast, &mut out);
     }
@@ -1488,11 +1517,19 @@ fn act(w: &mut World, a: Act, cast: &Cast, out: &mut Said) {
                 }
             }
         }
-        Offer => out.offer = mage::trouble(w, here).and_then(|t| t.answer),
+        Offer => {
+            if let Some(t) = mage::trouble(w, here) {
+                out.offer = t.answer;
+                out.offer_for = mage::trouble_key(t.kind).to_string();
+                out.offer_event = t.event;
+            }
+        }
         Watch => out.watch = magic::folk_here(w).iter().find(|x| x.1 == p).map(|x| magic::FOLK[x.0].key.to_string()),
         OfferHeal => {
             if cast.sick.is_some() {
                 out.offer = Some(Comp::new(magic::O_ADD, magic::Q_LIFE, magic::S_PERSON, magic::D_INSTANT, 2));
+                out.offer_target = cast.sick;
+                out.offer_for = "sick".to_string();
             }
         }
         Gift => {

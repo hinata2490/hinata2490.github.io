@@ -197,10 +197,12 @@ pub enum EventKind {
     Elven,
     /// Something a household cannot find (a tool, a ring, a ewe): `a` what, `b` 1 once found.
     Mislaid,
+    /// A household whose house burned has a roof again (actor = head, b = household).
+    Rebuilt,
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 83] = [
+    pub const ALL: [EventKind; 84] = [
         EventKind::Founder,
         EventKind::SettlementFounded,
         EventKind::Conceived,
@@ -284,6 +286,7 @@ impl EventKind {
         EventKind::Intrigue,
         EventKind::Elven,
         EventKind::Mislaid,
+        EventKind::Rebuilt,
     ];
 
     /// The kinds the travelling mage brought (they need the player to act).

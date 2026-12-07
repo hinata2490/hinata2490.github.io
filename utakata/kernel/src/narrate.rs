@@ -1342,6 +1342,7 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
         Intrigue => crate::court::intrigue_text(w, ev, &at),
         Elven => crate::elves::elven_text(w, ev, &at),
         Mislaid => crate::gift::mislaid_text(w, ev, &at),
+        Rebuilt => crate::presence::rebuilt_text(w, ev, &at),
     }
 }
 
@@ -2934,7 +2935,21 @@ pub fn deed_phrase(w: &World, ev: &Event) -> Option<(String, String)> {
                     Some(EventKind::Frost) => s("霜に焼けた芽を立ち直らせた", "霜に焼けた芽が、もう一度青く伸びた"),
                     Some(EventKind::Drought) => s("日照りに萎れた麦を立ち直らせた", "日照りに萎れていた麦が、刈り入れまでに持ち直した"),
                     Some(EventKind::Flood) => s("水に浸かった畑の麦を立ち直らせた", "水に浸かった畑の麦が、刈り入れまでに持ち直した"),
-                    _ => s("病んだ麦を刈り入れまでに立ち直らせた", "病んでいた麦が、刈り入れまでに持ち直した"),
+                    _ => {
+                        // what was in the fields that day: nothing standing between the harvest and the sowing
+                        let mo = crate::time::Date::from_day(day).month;
+                        let yr = crate::time::year_of(day);
+                        let blight = w.log.at(ev.place).iter().map(|&e| &w.log.events[e.ix()]).any(|e| e.kind == EventKind::Blight && crate::time::year_of(e.day) == yr && e.day <= day);
+                        if c.duration == D_LASTING {
+                            s("畑の土を長く肥えさせた", "畑の土が黒々と肥え、そのまま痩せなかった")
+                        } else if !(3..=8).contains(&mo) {
+                            s("休んでいる畑の土を肥やした", "休んでいた畑の土が、春を待たずに黒く肥えた")
+                        } else if blight {
+                            s("病んだ麦を刈り入れまでに立ち直らせた", "病んでいた麦が、刈り入れまでに持ち直した")
+                        } else {
+                            s("麦の伸びを早めた", "麦がいつになく勢いよく伸びた")
+                        }
+                    }
                 }
             } else {
                 s("空の蔵を麦で満たした", "空だった蔵に、いつの間にか麦が満ちていた")

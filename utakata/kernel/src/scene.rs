@@ -315,7 +315,8 @@ pub fn sky_line(w: &World, s: SettleId) -> String {
                 &["日が落ちると、水辺に蛍が灯る。", "夜になっても風がぬるく、戸を開けたまま涼む家が多い。", "蝉が鳴きはじめた。夕立のあとは土の匂いがする。"]
             }
         }
-        7 => &["蝉しぐれのなか、麦の穂が色づいてきた。", "入道雲が立ち、畑の上をとんぼが行き交っている。", "穂が出そろい、畑は金色に変わりつつある。"],
+        // (the first month of autumn: the heat lingers by day, but the year has turned)
+        7 => &["朝夕の風が変わり、麦の穂が色づいてきた。", "昼はまだ暑いが、空が高くなり、畑の上をとんぼが行き交っている。", "穂が出そろい、畑は金色に変わりつつある。"],
         8 => {
             if doy < harvest {
                 &["刈り入れを前に、どの家でも鎌を研ぐ音がする。", "麦畑は金色に波打ち、刈り入れを待つばかりだ。", "朝晩の風に、秋の気配が混じりはじめた。"]
@@ -557,6 +558,7 @@ pub fn kind_key(k: EventKind) -> &'static str {
         Intrigue => "intrigue",
         Elven => "elven",
         Mislaid => "mislaid",
+        Rebuilt => "rebuilt",
     }
 }
 

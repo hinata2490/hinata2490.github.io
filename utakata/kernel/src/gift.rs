@@ -64,7 +64,7 @@ pub struct Craft {
     pub origin: &'static str,
 }
 
-use crate::magic::{D_DAY, D_INSTANT, D_SEASON, O_ADD, O_HOLD, O_MOVE, O_REMOVE, Q_FEVER, Q_FIRE, Q_GROUND, Q_GROWTH, Q_LIFE, Q_MANA, Q_WARMTH, Q_WATER, S_HOUSE, S_PERSON, S_PLACE};
+use crate::magic::{D_DAY, D_INSTANT, D_SEASON, O_ADD, O_HOLD, O_KNOW, O_MOVE, O_REMOVE, Q_MATTER, S_THING, Q_FEVER, Q_FIRE, Q_GROUND, Q_GROWTH, Q_LIFE, Q_MANA, Q_WARMTH, Q_WATER, S_HOUSE, S_PERSON, S_PLACE};
 
 pub const W_FEVER_SONG: u16 = 0;
 pub const W_BREW: u16 = 1;
@@ -77,8 +77,17 @@ pub const W_FROST: u16 = 7;
 pub const W_CALL_RAIN: u16 = 8;
 pub const W_GATHER: u16 = 9;
 pub const W_BREAK: u16 = 10;
+// the small workings of villages: each made where and because someone needed it,
+// and kept in the line that learned it (some in more than one shape, by region)
+pub const W_BIRTH: [u16; 3] = [11, 12, 13];
+pub const W_FOLD: [u16; 2] = [14, 15];
+pub const W_WELL: u16 = 16;
+pub const W_KEEP: u16 = 17;
+pub const W_FIND: u16 = 18;
+pub const W_BOUND: [u16; 2] = [19, 20];
+pub const W_MEND: u16 = 21;
 
-pub const CRAFT: [Craft; 11] = [
+pub const CRAFT: [Craft; 22] = [
     Craft { name: "熱冷ましの歌", comp: (O_REMOVE, Q_WARMTH, S_PERSON, D_DAY, 1), level: 1, origin: "乳母が熱を出す子を抱いて歌った子守唄が、いつのまにか治し手の手わざになった。歌詞は土地ごとに違うが、息を吐く長さだけはどこでも同じだ。" },
     Craft { name: "家伝の煎じ", comp: (O_ADD, Q_LIFE, S_PERSON, D_INSTANT, 1), level: 2, origin: "七種の草を決まった順に鍋へ落とす。草の大半は香りづけで、芯は鍋に手をかざして数を数える間にある。どこの家の伝えかは、もう誰も知らない。" },
     Craft { name: "雨乞いの舞", comp: (O_MOVE, Q_WATER, S_PLACE, D_SEASON, 1), level: 2, origin: "隣の谷のほうへ三度頭を下げる舞。雨を呼ぶのではなく、隣の谷の雨を引く。最初に舞った祠守は、それを知っていたのかどうか。" },
@@ -90,7 +99,74 @@ pub const CRAFT: [Craft; 11] = [
     Craft { name: "雨呼び", comp: (O_ADD, Q_WATER, S_PLACE, D_SEASON, 2), level: 3, origin: "隣の谷から盗むのでなく、気から雨そのものを編む。宮廷の魔法使いが、雨乞いの舞のせいで隣国と揉めたあとに編み直したものだという。" },
     Craft { name: "気寄せ", comp: (O_MOVE, Q_MANA, S_PLACE, D_INSTANT, 2), level: 3, origin: "宮廷が戦の備えに土地の気を石へ溜めるための術。汲まれた谷の者は、その年の実りでそれを知る。" },
     Craft { name: "地崩し", comp: (O_REMOVE, Q_GROUND, S_PLACE, D_INSTANT, 3), level: 4, origin: "坑道の落盤からただひとり生き残った坑夫が、坑主の館を崩すために編んだ。館は崩れた。坑夫たちの長屋も、同じ揺れで崩れた。宮廷はいまも、これを知る者を手放さない。" },
+    Craft { name: "臍の緒結び", comp: (O_ADD, Q_LIFE, S_PERSON, D_INSTANT, 1), level: 1, origin: "辺境の開拓村で、産婆が三人続けて母親を亡くした冬に、臍の緒を結ぶ手つきのまま母親の側の糸も結んでみた。以来、この地方の産婆は結び目を二つ作る。" },
+    Craft { name: "産屋の灯", comp: (O_ADD, Q_LIFE, S_PERSON, D_INSTANT, 1), level: 1, origin: "公国の川沿いの村々では、産屋に灯をひとつ置き、産婆がその炎越しに母親の息を数える。灯を絶やした晩に母親が死んだという話から始まった。" },
+    Craft { name: "母子の糸", comp: (O_ADD, Q_LIFE, S_PERSON, D_INSTANT, 1), level: 1, origin: "王国の山あいでは、生まれる子の祖母が糸巻きを持って産屋に座る。産婆は難産になると糸を一本引き出し、母親の手首に巻く。糸そのものには何の力もないと、産婆たちは知っている。" },
+    Craft { name: "群れ寄せの笛", comp: (O_ADD, Q_MATTER, S_THING, D_INSTANT, 1), level: 1, origin: "丘の羊飼いが、狼に散らされた群れを呼び戻すのに吹いた笛の節。春の子産みの前に吹くと、その年は子羊がよく立つ。" },
+    Craft { name: "牛の背なで", comp: (O_ADD, Q_MATTER, S_THING, D_INSTANT, 1), level: 1, origin: "平らな土地の牛飼いの家に伝わる。疫病で牛を半分失った年、残った牛の背を毎朝なでて回った嫁がいた。その手順が残った。" },
+    Craft { name: "水脈読み", comp: (O_KNOW, Q_WATER, S_PLACE, D_INSTANT, 1), level: 1, origin: "日照りの年ごとに井戸が涸れる村で、ハシバミの枝を持って畑を歩いた祠守がいた。枝はただの目印で、読んでいたのは地の下の水の気だった。" },
+    Craft { name: "蔵の封じ", comp: (O_ADD, Q_MATTER, S_THING, D_INSTANT, 1), level: 1, origin: "冬のさなかに蔵の麦が芽を吹いて腐った年があった。粉屋の女房が、麦の気を秋のまま留めておく形を考えた。蔵の戸に指で印を描く。" },
+    Craft { name: "失せ物の糸", comp: (O_KNOW, Q_MATTER, S_HOUSE, D_INSTANT, 1), level: 1, origin: "物をなくしてばかりいた鍛冶屋の祖父のために、孫娘が考えた。なくした者の手から、なくした物へ細い糸が伸びているのを見る。" },
+    Craft { name: "境見", comp: (O_KNOW, Q_GROUND, S_PLACE, D_INSTANT, 1), level: 1, origin: "畦を勝手に動かした動かさないで血を見た村で、昔の杭がどこにあったか、土に残る踏み跡の気から読み取った祠守がいた。以来、境の争いには祠守が呼ばれる。" },
+    Craft { name: "杭の声", comp: (O_KNOW, Q_GROUND, S_PLACE, D_INSTANT, 1), level: 1, origin: "王国の開墾地では、境の杭を打つときに祠守が名を吹きこむ。争いになると、杭に名を言わせる。最初に杭を打った開拓者たちが、互いを信じなかった名残りだという。" },
+    Craft { name: "刃継ぎ", comp: (O_ADD, Q_MATTER, S_THING, D_INSTANT, 1), level: 1, origin: "鍛冶屋のない村で、欠けた鎌を町まで持っていく暇のない刈り入れどきに、治し手が骨を継ぐ要領で刃を継いだ。継ぎ目は一年もつ。" },
 ];
+
+/// The small workings a practitioner of this place learned where they grew up:
+/// the shape of a working follows the region it was made in, and the work of
+/// the place (herds on hills and plains, wells where the land is dry).
+fn local_known(w: &World, s: SettleId, role: u8) -> Vec<u16> {
+    let st = w.s(s);
+    let c = (st.culture as usize).min(2);
+    let herding = st.residents.iter().any(|&r| w.p(r).occupation == Occupation::Herder);
+    let smith = st.residents.iter().any(|&r| w.p(r).occupation == Occupation::Smith);
+    let mut v = Vec::new();
+    match role {
+        R_HEALER => {
+            v.push(W_BIRTH[c]);
+            if !smith || st.kind != SettleKind::Town {
+                v.push(W_MEND);
+            }
+        }
+        R_WEATHER => {
+            v.push(W_BOUND[if c == 2 { 1 } else { 0 }]);
+            if !matches!(st.terrain, Terrain::Coast | Terrain::River) {
+                v.push(W_WELL);
+            }
+            // one who reads the year for the fields reads it for the flock and the barn too
+            if herding {
+                v.push(W_FOLD[if matches!(st.terrain, Terrain::Hill | Terrain::Mountain) { 0 } else { 1 }]);
+            }
+            v.push(W_KEEP);
+        }
+        R_HEDGE => {
+            v.extend([W_FIND, W_KEEP]);
+            if herding {
+                v.push(W_FOLD[if matches!(st.terrain, Terrain::Hill | Terrain::Mountain) { 0 } else { 1 }]);
+            }
+            if !smith {
+                v.push(W_MEND);
+            }
+        }
+        R_GUILD => v.extend([W_KEEP, W_FIND, W_BIRTH[c]]),
+        _ => {}
+    }
+    v
+}
+
+/// Practitioners of a place know its small workings.
+fn add_local(w: &mut World, s: SettleId) {
+    let rs = w.s(s).residents.clone();
+    for p in rs {
+        let Some(role) = gift(w, p).map(|g| g.role) else { continue };
+        for k in local_known(w, s, role) {
+            let g = w.pm(p).gift.as_mut().unwrap();
+            if !g.known.contains(&k) {
+                g.known.push(k);
+            }
+        }
+    }
+}
 
 /// What each role knows at the founding.
 fn first_known(role: u8) -> Vec<u16> {
@@ -245,6 +321,7 @@ pub fn seed_founders(w: &mut World) {
                 _ => {}
             }
         }
+        add_local(w, s);
     }
     // every known working has a knower
     for k in 0..w.workings.len() {
@@ -475,9 +552,21 @@ pub fn on_weather(w: &mut World, s: SettleId, ev: EventId) {
     let weather = w.s(s).weather;
     let wanted: &[u16] = match weather {
         Weather::Drought => &[W_CALL_RAIN, W_RAIN_DANCE],
-        Weather::Blight | Weather::Hail | Weather::Frost | Weather::Poor => &[W_GREEN],
+        Weather::Frost => &[W_FROST, W_GREEN],
+        Weather::Blight | Weather::Hail | Weather::Poor => &[W_GREEN],
         _ => return,
     };
+    // in a dry year, one who reads water finds where a new well will reach it
+    if weather == Weather::Drought {
+        let dowser = w.s(s).residents.iter().copied().find(|&p| practises(w, p) && w.p(p).health.is_up() && knows(w, p, W_WELL));
+        if let Some(p) = dowser {
+            if let Some(c) = npc_cast(w, p, W_WELL, s, PersonId::NONE, ev).filter(|c| c.outcome == Outcome::Took) {
+                let n = w.s(s).residents.len() as i32;
+                w.sm(s).food += n * 2;
+                let _ = c;
+            }
+        }
+    }
     let mut cands: Vec<PersonId> = w.s(s).residents.iter().copied().filter(|&p| practises(w, p) && w.p(p).health.is_up() && wanted.iter().any(|&k| knows(w, p, k))).collect();
     cands.sort_by_key(|&p| (std::cmp::Reverse(gift(w, p).map_or(0, |g| (g.role == R_WEATHER) as u16 * 10_000 + g.understanding)), p));
     if let Some(&p) = cands.first() {
@@ -497,7 +586,13 @@ pub fn on_fire(w: &mut World, s: SettleId, fire: EventId) {
     }
     let cands: Vec<PersonId> = w.s(s).residents.iter().copied().filter(|&p| knows(w, p, W_FIRE_WARD) && w.p(p).health.is_up() && practises(w, p)).collect();
     if let Some(&p) = cands.first() {
-        npc_cast(w, p, W_FIRE_WARD, s, head, fire);
+        // put out in time, the house still stands
+        if npc_cast(w, p, W_FIRE_WARD, s, head, fire).map_or(false, |c| c.outcome == Outcome::Took) {
+            let h = HouseId(w.log.events[fire.ix()].b as u32);
+            if h.ix() < w.households.len() {
+                w.hm(h).burnt = 0;
+            }
+        }
     }
 }
 
@@ -573,6 +668,13 @@ fn month(w: &mut World, s: SettleId) {
         if role == R_PUPIL && stage >= 18 && day - g.trained >= 5 * DAYS_PER_YEAR {
             let r = settle_role(w, p, s, occ);
             w.pm(p).gift.as_mut().unwrap().role = r;
+            // the place's own small workings, learned from the neighbours who use them
+            for k in local_known(w, s, r).into_iter().take(1) {
+                let g = w.pm(p).gift.as_mut().unwrap();
+                if !g.known.contains(&k) {
+                    g.known.push(k);
+                }
+            }
             continue;
         }
         // a gifted adult who took up the healer's or the keeper's trade practises it
@@ -587,6 +689,13 @@ fn month(w: &mut World, s: SettleId) {
                     g.known.push(k);
                 }
             }
+            let r = g.role;
+            for k in local_known(w, s, r).into_iter().take(1) {
+                let g = w.pm(p).gift.as_mut().unwrap();
+                if !g.known.contains(&k) {
+                    g.known.push(k);
+                }
+            }
             continue;
         }
         // a master teaches, about once a year
@@ -595,6 +704,125 @@ fn month(w: &mut World, s: SettleId) {
         if (role == R_PUPIL || master.is_some()) && (day / 30 + p.0 as i32) % 12 == 0 {
             teach(w, p);
         }
+    }
+    crate::presence::monthly(w, s);
+    if w.s(s).culture == crate::folk::ELF_CULTURE {
+        crate::elves::monthly(w, s);
+    } else {
+        village_work(w, s);
+    }
+}
+
+/// The small work of a place's practitioners, when it is called for: a birth
+/// going wrong, the flock's lambing, the stores after harvest, a broken blade
+/// where there is no smith, something lost.
+fn village_work(w: &mut World, s: SettleId) {
+    let day = w.day;
+    let mo = Date::from_day(day).month;
+    let mut rng = Rng::keyed(w.seed, s.0 as u64, day as i64, P::CRAFT_WORK);
+    let pr: Vec<PersonId> = w.s(s).residents.iter().copied().filter(|&p| practises(w, p) && w.p(p).health.is_up()).collect();
+    let knower = |w: &World, ks: &[u16], not: PersonId| -> Option<(PersonId, u16)> { pr.iter().filter(|&&p| p != not).find_map(|&p| ks.iter().copied().find(|&k| knows(w, p, k)).map(|k| (p, k))) };
+    let heads: Vec<PersonId> = w.s(s).households.iter().copied().filter(|&h| w.h(h).dissolved.is_none() && w.present(w.h(h).head)).map(|h| w.h(h).head).collect();
+    // a birth that will go badly, near its time: the midwife is sent for
+    let mothers: Vec<(PersonId, EventId)> = w.s(s).residents.iter().copied().filter_map(|m| w.p(m).pregnancy.filter(|pg| pg.fatal && pg.due >= day && pg.due - day <= 30).map(|pg| (m, pg.conceived))).collect();
+    for (m, why) in mothers {
+        if let Some((p, k)) = knower(w, &W_BIRTH, m) {
+            npc_cast(w, p, k, s, m, why);
+        }
+    }
+    // the lambing and calving of spring, in houses that keep herds
+    if (2..=4).contains(&mo) && rng.permille(400) {
+        let herders: Vec<PersonId> = heads.iter().copied().filter(|&h| w.p(h).occupation == Occupation::Herder).collect();
+        if let Some(&h) = rng.pick(&herders) {
+            if let Some((p, k)) = knower(w, &W_FOLD, h) {
+                if rng.permille(500) {
+                    npc_cast(w, p, k, s, h, EventId::NONE);
+                }
+            }
+        }
+    }
+    // the stores, sealed after the harvest against the damp
+    if (8..=10).contains(&mo) && rng.permille(150) {
+        if let Some(&h) = rng.pick(&heads) {
+            if let Some((p, k)) = knower(w, &[W_KEEP], h) {
+                npc_cast(w, p, k, s, h, EventId::NONE);
+            }
+        }
+    }
+    // a blade broken at sowing or harvest, and no smith nearer than the town
+    // (or the smith has more blades than days at harvest)
+    if matches!(mo, 3 | 4 | 7 | 8) && rng.permille(300) && (!w.s(s).residents.iter().any(|&r| w.p(r).occupation == Occupation::Smith) || mo >= 7 && rng.permille(300)) {
+        let farmers: Vec<PersonId> = heads.iter().copied().filter(|&h| w.p(h).occupation == Occupation::Farmer).collect();
+        if let Some(&h) = rng.pick(&farmers) {
+            if let Some((p, k)) = knower(w, &[W_MEND], h) {
+                npc_cast(w, p, k, s, h, EventId::NONE);
+            }
+        }
+    }
+    // something mislaid
+    if rng.permille(50) {
+        let adults: Vec<PersonId> = w.s(s).residents.iter().copied().filter(|&r| w.present(r) && w.p(r).age_on(day) >= 10).collect();
+        if let Some(&who) = rng.pick(&adults) {
+            let item = rng.below(MISLAID.len() as u32) as i32;
+            let mut ev = w.ev(EventKind::Mislaid, s).actor(who).a(item).b(0).sig(1).reason(Reason::Chance);
+            ev.witnesses = w.h(w.p(who).household).members.iter().copied().filter(|&m| m != who && w.present(m)).take(3).collect();
+            let lost = w.commit(ev);
+            let found = knower(w, &[W_FIND], who).and_then(|(p, k)| npc_cast(w, p, k, s, who, lost).filter(|c| c.outcome == Outcome::Took).map(|c| (p, c.event)));
+            match found {
+                Some((p, cast)) => {
+                    let mut ev = w.ev(EventKind::Mislaid, s).actor(who).third(p).a(item).b(1).sig(1).reason(Reason::Magic).cause(cast);
+                    ev.witnesses = Vec::new();
+                    w.commit(ev);
+                }
+                None => {
+                    // not found: what it was worth is gone
+                    if MISLAID[item as usize].1 > 0 {
+                        let h = w.p(who).household;
+                        let by = MISLAID[item as usize].1.min(w.h(h).wealth);
+                        w.hm(h).wealth -= by;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Things people lose, and what losing them costs the house.
+pub const MISLAID: [(&str, i32); 8] = [("納屋の鍵", 0), ("母親の形見の櫛", 0), ("鎌", 1), ("山羊", 2), ("銀貨の入った巾着", 3), ("嫁入りの指輪", 2), ("仔牛", 3), ("祖父の煙管", 0)];
+
+/// A quarrel over a boundary or water, in a place where someone can read the ground.
+pub fn on_quarrel(w: &mut World, q: EventId) {
+    let ev = w.log.events[q.ix()].clone();
+    let ks: Vec<u16> = match ev.a {
+        1 => W_BOUND.to_vec(),
+        0 => vec![W_WELL],
+        _ => return,
+    };
+    let s = ev.place;
+    let who = w.s(s).residents.iter().copied().filter(|&p| p != ev.actor && p != ev.patient && practises(w, p) && w.p(p).health.is_up()).find_map(|p| ks.iter().copied().find(|&k| knows(w, p, k)).map(|k| (p, k)));
+    let Some((p, k)) = who else { return };
+    let mut rng = Rng::keyed(w.seed, q.0 as u64, w.day as i64, P::CRAFT_WORK + 1);
+    // they are asked when it has gone far enough; and what the ground says settles it, mostly
+    if !rng.permille(450) {
+        return;
+    }
+    if let Some(c) = npc_cast(w, p, k, s, PersonId::NONE, q).filter(|c| c.outcome == Outcome::Took) {
+        if rng.permille(700) {
+            let ev2 = w.ev(EventKind::Reconciled, s).actor(ev.actor).patient(ev.patient).third(p).a(0).sig(1).cause(c.event).reason(Reason::Magic);
+            w.commit(ev2);
+        }
+    }
+}
+
+/// Something lost, and maybe found.
+pub fn mislaid_line(w: &World, ev: &Event, at: &str) -> String {
+    let day = ev.day;
+    let who = crate::narrate::person_ref(w, ev.actor, crate::narrate::RefStyle::Trade, day);
+    let what = MISLAID.get(ev.a.max(0) as usize).map_or("物", |m| m.0);
+    match ev.b {
+        1 if ev.third.is_some() && ev.third.ix() < w.persons.len() => format!("{at}{}が「失せ物の糸」をたどり、{who}がなくした{what}を見つけ出した。", crate::narrate::person_ref(w, ev.third, crate::narrate::RefStyle::Trade, day)),
+        1 => format!("{at}{who}がなくした{what}が見つかった。"),
+        _ => format!("{at}{who}が{what}をなくした。"),
     }
 }
 
@@ -899,6 +1127,28 @@ pub fn working_text(w: &World, ev: &Event, at: &str) -> String {
     let place = crate::narrate::sname(w, ev.place);
     let out = Outcome::from_code(ev.b & 7);
     let land = (ev.b >> 3) as i32;
+    let craft = w.workings.get(k as usize).map_or(-1, |x| x.craft);
+    let t = target.clone().unwrap_or_else(|| "その家".to_string());
+    if out == Outcome::Took && craft >= 11 {
+        let ck = craft as u16;
+        return if W_BIRTH.contains(&ck) {
+            format!("{at}{who}が{t}のお産に呼ばれ、「{name}」で難産を越えさせた。")
+        } else if W_FOLD.contains(&ck) {
+            format!("{at}{who}が{t}の家の家畜に「{name}」をかけた。子産みの季節だった。")
+        } else if ck == W_WELL {
+            format!("{at}{who}が「{name}」で畑を歩き、新しい井戸を掘る場所を示した。")
+        } else if ck == W_KEEP {
+            format!("{at}{who}が{t}の家の蔵に「{name}」を施した。")
+        } else if ck == W_FIND {
+            format!("{at}{who}が{t}に頼まれ、「{name}」で失せ物を探した。")
+        } else if W_BOUND.contains(&ck) {
+            format!("{at}{who}が「{name}」で、昔の境がどこを通っていたかを読んだ。")
+        } else if ck == W_MEND {
+            format!("{at}{who}が{t}の欠けた鎌の刃を「{name}」で継いだ。")
+        } else {
+            format!("{at}{who}が「{name}」を行った。")
+        };
+    }
     match out {
         Outcome::Took => match (c.quantity, target) {
             (Q_LIFE | Q_WARMTH | Q_FEVER, Some(t)) => format!("{at}{who}が{t}の枕もとで「{name}」を施した。"),
@@ -1001,6 +1251,6 @@ pub fn event_text(w: &World, ev: &Event, at: &str) -> String {
 }
 
 /// Something mislaid in words.
-pub fn mislaid_text(_w: &World, _ev: &Event, _at: &str) -> String {
-    String::new()
+pub fn mislaid_text(w: &World, ev: &Event, at: &str) -> String {
+    mislaid_line(w, ev, at)
 }

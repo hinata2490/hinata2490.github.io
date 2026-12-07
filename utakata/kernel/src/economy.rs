@@ -701,6 +701,7 @@ pub fn fire(w: &mut World, s: SettleId) {
     let ev = w.ev(EventKind::Fire, s).sig(3).actor(head).a(loss).b(h.0 as i32).reason(Reason::Chance);
     let burned = w.commit(ev);
     w.sm(s).fire_event = burned;
+    w.hm(h).burnt = w.day;
     crate::gift::on_fire(w, s, burned);
     // a neighbour takes the burnt-out family in hand
     if w.present(head) {

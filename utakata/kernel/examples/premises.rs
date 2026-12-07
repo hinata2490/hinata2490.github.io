@@ -198,7 +198,14 @@ fn story(mut w: World) {
     for _ in 0..24 {
         w.step(30);
     }
-    events_since(&w, mark2, &[EventKind::Court], 8);
+    events_since(&w, mark2, &[EventKind::Court, EventKind::Intrigue], 14);
+    for i in 0..w.player.pursuits.len() {
+        let pu = w.player.pursuits[i];
+        println!("（{}: {} / 待ち {}）", w.realms[pu.realm.ix()].name, utakata_kernel::court::STATUS[pu.status as usize], utakata_kernel::court::AWAIT[pu.awaiting as usize]);
+        for l in utakata_kernel::court::view_lines(&w, i) {
+            println!("　{l}");
+        }
+    }
 
     // 3. prayer
     println!("\n##### 3. 祈り");
@@ -221,17 +228,9 @@ fn story(mut w: World) {
             w.step(1);
         }
         let sick = w.s(seat).residents.iter().copied().find(|&m| matches!(w.p(m).health, Health::Ill { severity: 2..=3, .. })).unwrap_or(PersonId::NONE);
-        for _ in 0..8 {
-            if !matches!(w.p(sick).health, Health::Ill { .. }) {
-                break;
-            }
-            let r = powers::pray(&mut w, mage::PLAYER, seat, 3, sick, EventId::NONE);
-            println!("・{}", n::render_event(&w, &w.log.events[r.event.ix()]));
-            if r.answered {
-                break;
-            }
-            w.step(1);
-        }
+        // a week's vigil is one happening, with a shape: how long it was kept, and when (if ever) it was answered
+        let r = powers::vigil(&mut w, mage::PLAYER, seat, 3, sick, EventId::NONE, 8);
+        println!("・{}", n::render_event(&w, &w.log.events[r.event.ix()]));
         let k = powers::power_at(&w, seat).unwrap();
         let pw = &w.powers[k as usize];
         println!("（作り手用: {} 気性 {} 蓄え {} 使える {} 上から抑えられている {}）", pw.name, powers::TEMPERS[pw.temper as usize].1, mana::units_text(pw.store), mana::units_text(powers::strength(&w, k)), pw.held_until >= w.day);

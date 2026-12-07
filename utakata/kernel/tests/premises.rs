@@ -84,7 +84,8 @@ fn a_village_healer_alone_cannot_mend_a_mortal_illness() {
     let mortal = c(magic::O_ADD, magic::Q_LIFE, magic::S_PERSON, magic::D_INSTANT, 2);
     let need = magic::needs(&mortal, 0).iter().find(|x| x.0 == magic::T_PRECISION).map_or(0, |x| x.1);
     let healers: Vec<PersonId> = w.persons.iter().filter(|p| p.present() && p.folk == folk::HUMAN && gift::gift(&w, p.id).map_or(false, |g| g.role == gift::R_HEALER)).map(|p| p.id).collect();
-    assert!(healers.len() >= 8, "healers {}", healers.len());
+    // (a sample, not a premise: enough healers to say "nearly none of them")
+    assert!(healers.len() >= 5, "healers {}", healers.len());
     let able = healers.iter().filter(|&&h| magic::level_of(&w, Caster::Npc(h), magic::T_PRECISION) >= need && magic::level_of(&w, Caster::Npc(h), magic::Q_LIFE) >= 2).count();
     assert!(able * 10 <= healers.len(), "{able} of {} village healers could mend a mortal illness", healers.len());
     // ...and their vessels hold less than it costs

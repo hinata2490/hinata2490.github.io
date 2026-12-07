@@ -819,7 +819,8 @@ fn quarrel(w: &mut World, a: PersonId, b: PersonId, rng: &mut Rng) {
     // a quarrel is the place's business once it has made two people enemies
     let sig = if breaks { 2 } else { 1 };
     let ev = w.ev(EventKind::Quarrel, home).actor(a).patient(b).a(topic).b(breaks as i32).sig(sig).reason(if before < 0 { Reason::Feud } else { Reason::Chance }).cause(first);
-    w.commit(ev);
+    let q = w.commit(ev);
+    crate::gift::on_quarrel(w, q);
 }
 
 /// The regard between two houses, as their heads hold it: how each head

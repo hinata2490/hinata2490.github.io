@@ -203,7 +203,7 @@ pub fn lord_title(w: &World, r: RealmId) -> &'static str {
 /// How a ruler is spoken of: by title and given name, while they rule.
 pub fn lord_ref(w: &World, p: PersonId) -> Option<String> {
     let r = w.realms.iter().position(|r| r.lord == p && p.is_some())?;
-    Some(format!("{}{}", lord_title(w, RealmId(r as u8)), n::given(w, p)))
+    Some(format!("{}{}", lord_title(w, RealmId(r as u8)), w.p(p).given))
 }
 
 /// How someone is named in the court's business: a ruler by title, a court mage by office.
@@ -314,7 +314,7 @@ fn hear(w: &mut World, t: Telling) {
     let practised = gift::practises(w, to) || gift::gift(w, to).map_or(false, |g| g.role == R_PUPIL);
     // a shrine keeper cannot feel it either, but takes a practitioner's word for it,
     // and the shrines answer to the realm: they carry it on to the court
-    let keeper = w.p(to).occupation == Occupation::ShrineKeeper && gift::gift(w, t.from).map_or(false, |g| g.sight >= 35);
+    let keeper = w.p(to).occupation == Occupation::ShrineKeeper && gift::gift(w, t.from).map_or(false, |g| g.sight >= 20);
     let said = t.belief;
     let belief = if said >= 4 { 3 } else if practised && sight >= 35 { said } else if keeper { said.min(2) } else { said.min(1) };
     let mut ev = w.ev(EventKind::Intrigue, home).actor(t.from).patient(to).a(TOLD).b(if said >= 4 { said as i32 | (w.s(w.p(t.from).home).realm.0 as i32) << 8 } else { belief as i32 }).sig(0).reason(Reason::Magic).cause(t.cause);
@@ -432,6 +432,10 @@ fn court_hears(w: &mut World, realm: RealmId, by: PersonId, belief: u8, cause: E
     }
     // already in hand at least as surely: nothing new
     if pu.belief >= belief && !matches!(pu.status, S_NONE | S_DORMANT | S_GONE) {
+        return;
+    }
+    // the court mage who buried it already keeps burying it
+    if pu.status == S_DORMANT && pu.belief >= belief && w.log.get(pu.last).map_or(false, |e| e.kind == EventKind::Intrigue && (e.a == BURIED || e.a == WATCH_SET)) {
         return;
     }
     let court = gift::court_of(w, realm);
@@ -1584,7 +1588,8 @@ pub fn intrigue_text(w: &World, ev: &Event, at: &str) -> String {
         }
         LET_GO => format!("{at}{}の宮廷は、旅の者のことを追わなかった。", realm(ev.b)),
         SLIGHTED => format!("{at}{}の家は、縁組みを断られたことを恥と受け取った。", tr(ev.actor)),
-        _ => String::new(),
+        1 => format!("{at}{}は、旅の者のことを誰にも話さなかった。", tr(ev.actor)),
+        _ => format!("{at}{}が、旅の者のことで人に会った。", tr(ev.actor)),
     }
 }
 
@@ -1601,7 +1606,7 @@ pub fn told_line(w: &World, p: PersonId) -> String {
             let rel = if gift::gift(w, p).map_or(false, |g| g.master == q) {
                 format!("師匠の{name}に")
             } else if w.p(p).spouse == q {
-                "うちの人にだけ".to_string()
+                "うちの人に".to_string()
             } else if w.p(q).occupation == Occupation::ShrineKeeper {
                 format!("祠守の{name}に")
             } else if gift::gift(w, q).map_or(false, |g| g.role == R_GUILD) {

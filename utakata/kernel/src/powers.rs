@@ -149,7 +149,8 @@ pub struct Prayed {
 
 /// Someone prays at the shrine of `s` for `ask` (for `target`, when it is a person).
 /// Whatever happens is logged; nothing is said.
-pub fn pray(w: &mut World, who: PersonId, s: SettleId, ask: usize, target: PersonId, cause: EventId) -> Prayed {
+/// Whether the power of `s` answers a prayer today, and with what (taking what it costs it).
+fn decide(w: &mut World, who: PersonId, s: SettleId, ask: usize, target: PersonId, favour: bool) -> (Option<u16>, bool, Option<Comp>, Option<magic::Effects>) {
     let day = w.day;
     let want = ASKS[ask].2;
     let k = power_at(w, s);
@@ -201,7 +202,7 @@ pub fn pray(w: &mut World, who: PersonId, s: SettleId, ask: usize, target: Perso
                 }
             }
         }
-        if who == PLAYER {
+        if who == PLAYER && favour {
             let f = &mut w.powers[k as usize].favour;
             *f = (*f as i32 + 2).min(100) as i8;
         }
@@ -209,7 +210,45 @@ pub fn pray(w: &mut World, who: PersonId, s: SettleId, ask: usize, target: Perso
             w.powers[k as usize].answered = day;
         }
     }
-    let mut ev = w.ev(EventKind::Prayer, s).actor(who).patient(target).a(k.map_or(-1, |k| k as i32)).b(answered as i32 | (ask as i32) << 1).sig(if answered { 2 } else { 0 }).reason(Reason::Custom);
+    (k, answered, comp, eff)
+}
+
+pub fn pray(w: &mut World, who: PersonId, s: SettleId, ask: usize, target: PersonId, cause: EventId) -> Prayed {
+    vigil(w, who, s, ask, target, cause, 1)
+}
+
+/// Someone keeps praying at the shrine of `s`, a day at a time, for up to
+/// `days` days or until it is answered. However long it is kept, it is one
+/// happening: one event, with how many days it was kept and on which day (if
+/// any) the answer came. The world moves on underneath, a day at a time.
+pub fn vigil(w: &mut World, who: PersonId, s: SettleId, ask: usize, target: PersonId, cause: EventId, days: i32) -> Prayed {
+    let days = days.clamp(1, 60);
+    let mut kept = 0;
+    let (mut k, mut answered, mut comp, mut eff) = (None, false, None, None);
+    for d in 0..days {
+        if d > 0 {
+            if who == PLAYER && w.player.travelling.is_some() {
+                break;
+            }
+            w.step(1);
+        }
+        kept = d + 1;
+        let r = decide(w, who, s, ask, target, d == 0);
+        k = r.0;
+        if r.1 {
+            answered = true;
+            comp = r.2;
+            eff = r.3;
+            break;
+        }
+        // one praying for someone stops when there is no one left to pray for
+        if target.is_some() && (!w.present(target) || !matches!(w.p(target).health, Health::Ill { .. } | Health::Failing { .. })) {
+            break;
+        }
+    }
+    let day = w.day;
+    let _ = day;
+    let mut ev = w.ev(EventKind::Prayer, s).actor(who).patient(target).a(k.map_or(-1, |k| k as i32)).b(answered as i32 | (ask as i32) << 1 | (kept.min(255)) << 4).sig(if answered { 2 } else { 0 }).reason(Reason::Custom);
     if cause.is_some() {
         ev = ev.cause(cause);
     }
@@ -285,6 +324,22 @@ pub fn prayer_text(w: &World, ev: &Event, at: &str) -> String {
     let answered = ev.b & 1 == 1;
     let power = if ev.a >= 0 { w.powers.get(ev.a as usize).map(|p| p.name.clone()) } else { None };
     let place = power.unwrap_or_else(|| "祠".to_string());
+    let kept = (ev.b >> 4) & 255;
+    if kept > 1 {
+        let kk = crate::narrate::kanji(kept);
+        let on = if answered { format!("{kk}日目の晩、") } else { String::new() };
+        let after = match ((ev.b >> 1) & 7) as usize {
+            _ if !answered => "最後まで、何も起きなかった。".to_string(),
+            0 => format!("{on}雨が来た。"),
+            1 => format!("{on}畑の色が、目に見えて戻りはじめた。"),
+            2 => format!("{on}霜が降りなかった。"),
+            3 if ev.patient.is_some() => format!("{on}{}の息が落ち着いた。", crate::narrate::person_ref(w, ev.patient, crate::narrate::RefStyle::Trade, ev.day)),
+            3 => format!("{on}病人の息が落ち着いた。"),
+            _ => format!("{on}揺れていた地が静まった。"),
+        };
+        let how = if answered { format!("{kk}日のあいだ") } else { format!("{kk}日、毎朝") };
+        return format!("{at}{who}が{how}{place}に通い、{ask}を願った。{after}");
+    }
     if answered {
         let after = match ((ev.b >> 1) & 7) as usize {
             0 => "その晩、雨が来た。",
