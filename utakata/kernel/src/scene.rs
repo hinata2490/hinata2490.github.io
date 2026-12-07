@@ -11,6 +11,7 @@
 use crate::economy;
 use crate::events::{Event, EventKind, Reason};
 use crate::ids::*;
+use crate::mind;
 use crate::model::*;
 use crate::narrate::{self as n, kanji, RefStyle};
 use crate::purposes as P;
@@ -18,6 +19,7 @@ use crate::rng::Rng;
 use crate::time::*;
 use crate::world::World;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// Days a household is in mourning after a death.
 pub const MOURNING_DAYS: i32 = 49;
@@ -26,6 +28,19 @@ pub const MOURNING_DAYS: i32 = 49;
 pub struct PersonTag {
     pub id: u32,
     pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PlaceTag {
+    pub id: u16,
+    pub name: String,
+}
+
+/// Who brought a piece of news, and from where.
+#[derive(Clone, Debug, Serialize)]
+pub struct Via {
+    pub person: Option<PersonTag>,
+    pub from: PlaceTag,
 }
 
 /// One thing to notice. `kind` is a stable ASCII key for the UI.
@@ -38,6 +53,12 @@ pub struct Item {
     pub day: Option<Day>,
     /// The log event behind it, when there is one.
     pub event: Option<u32>,
+    /// For news from elsewhere: the carrier who brought it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<Via>,
+    /// For news from elsewhere: "living" | "hearsay" | "legend".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<&'static str>,
 }
 
 /// A dated item people of the place know is coming.
@@ -60,6 +81,16 @@ pub struct Seen {
     pub label: String,
     pub age: i32,
     pub line: String,
+    /// Where the line comes from: "state" (their own condition), "event" (a
+    /// logged dealing of the last days), "tie" (a standing tie) or "routine"
+    /// (the season's work).
+    pub kind: &'static str,
+    /// The other person the line is about, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with: Option<PersonTag>,
+    /// The log event behind an "event" line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -104,6 +135,28 @@ pub struct News {
     pub place: i32,
     pub text: String,
     pub actors: Vec<u32>,
+    /// For news from elsewhere: the carrier who brought it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<Via>,
+    /// For news from elsewhere: "living" | "hearsay" | "legend".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<&'static str>,
+}
+
+pub fn stage_key(s: Stage) -> &'static str {
+    match s {
+        Stage::Living => "living",
+        Stage::Hearsay => "hearsay",
+        Stage::Legend => "legend",
+    }
+}
+
+pub fn via_of(w: &World, l: &Lore) -> Option<Via> {
+    if l.from.is_none() {
+        return None;
+    }
+    let person = if l.via.is_some() && l.via.ix() < w.persons.len() { Some(tag(w, l.via)) } else { None };
+    Some(Via { person, from: PlaceTag { id: l.from.0, name: n::sname(w, l.from) } })
 }
 
 pub fn tag(w: &World, p: PersonId) -> PersonTag {
@@ -113,7 +166,8 @@ pub fn tag(w: &World, p: PersonId) -> PersonTag {
 fn tags(w: &World, ps: &[PersonId]) -> Vec<PersonTag> {
     let mut out: Vec<PersonTag> = Vec::new();
     for &p in ps {
-        if p.is_some() && !out.iter().any(|t| t.id == p.0) {
+        // (a nameless traveller has no record to point at)
+        if p.is_some() && p.ix() < w.persons.len() && !out.iter().any(|t| t.id == p.0) {
             out.push(tag(w, p));
         }
     }
@@ -358,7 +412,7 @@ fn slot_word(slot: u8) -> &'static str {
 
 fn event_item(w: &World, ev: &Event, text: String) -> Item {
     let people: Vec<PersonId> = ev.people().collect();
-    Item { kind: kind_key(ev.kind), text, people: tags(w, &people), day: Some(ev.day), event: Some(ev.id.0) }
+    Item { kind: kind_key(ev.kind), text, people: tags(w, &people), day: Some(ev.day), event: Some(ev.id.0), via: None, stage: None }
 }
 
 /// Stable ASCII key of an event kind for UIs.
@@ -403,6 +457,23 @@ pub fn kind_key(k: EventKind) -> &'static str {
         Hail => "hail",
         Fire => "fire",
         Cleared => "cleared",
+        Visited => "visited",
+        Gift => "gift",
+        LentHand => "lent_hand",
+        Quarrel => "quarrel",
+        Reconciled => "reconciled",
+        Inseparable => "inseparable",
+        Taught => "taught",
+        Helped => "helped",
+        SuitRefused => "suit_refused",
+        MerchantCame => "merchant_came",
+        KinVisit => "kin_visit",
+        WordCame => "word_came",
+        EpidemicBegan => "epidemic_began",
+        EpidemicEnded => "epidemic_ended",
+        RoadClosed => "road_closed",
+        RoadReopened => "road_reopened",
+        Famine => "famine",
     }
 }
 
@@ -444,9 +515,26 @@ pub fn scene(w: &World, s: SettleId) -> Scene {
 
     // --- ongoing ---
     let mut ongoing: Vec<Item> = Vec::new();
-    let item = |kind: &'static str, text: String, people: &[PersonId], day: Option<Day>, event: Option<EventId>| Item { kind, text, people: tags(w, people), day, event: event.filter(|e| e.is_some()).map(|e| e.0) };
+    let item = |kind: &'static str, text: String, people: &[PersonId], day: Option<Day>, event: Option<EventId>| Item { kind, text, people: tags(w, people), day, event: event.filter(|e| e.is_some()).map(|e| e.0), via: None, stage: None };
 
-    if let Some(since) = st.shortage_since {
+    // the fever, and the roads shut against it
+    if st.plague_until >= now {
+        if let Some(ev) = w.log.get(st.plague_event) {
+            let plague = DeathCause::Plague.code();
+            let dead = w.log.at(s).iter().rev().map(|&e| &w.log.events[e.ix()]).take_while(|e| e.id > ev.id).filter(|e| e.kind == EventKind::Died && e.a == plague).count() as i32;
+            let down = st.residents.iter().filter(|&&r| matches!(w.p(r).health, Health::Ill { cause: Reason::Plague, .. })).count() as i32;
+            let toll = if dead > 0 { format!("これまでに{}人が亡くなった。", kanji(dead)) } else { "まだ死人は出ていない。".to_string() };
+            ongoing.push(item("plague", format!("流行り病が{kind}に入って{}になる。いまも{}人が熱で臥せっている。{toll}", n::span_text(now - ev.day), kanji(down)), &[], Some(ev.day), Some(ev.id)));
+        }
+    }
+    if st.closed_until >= now {
+        if let Some(ev) = w.log.get(st.closed_event) {
+            ongoing.push(item("road_closed", format!("{kind}は流行り病を恐れて、{}道を閉ざしている。行商も来ず、よその知らせは入ってこない。", since_text(now, ev.day)), &[], Some(ev.day), Some(ev.id)));
+        }
+    }
+    if let (Some(since), Some(ev)) = (st.shortage_since, w.log.get(st.famine_event)) {
+        ongoing.push(item("famine", format!("蔵が空になって久しい。食べ物の不足は{}に及び、{kind}は飢えている。", n::span_text(now - since)), &[], Some(ev.day), Some(ev.id)));
+    } else if let Some(since) = st.shortage_since {
         ongoing.push(item("shortage", format!("蔵が底を見せて{}になる。どの家も粥を薄くしてしのいでいる。", n::span_text(now - since)), &[], Some(since), Some(st.shortage_event)));
     } else if st.plots_total > 0 && economy::weeks_of_food(w, s) < economy::weeks_to_harvest(w, s) && economy::weeks_to_harvest(w, s) < 40 {
         ongoing.push(item("stores_low", "蔵の蓄えは、次の刈り入れまでもつかどうかというところだ。".to_string(), &[], None, None));
@@ -637,8 +725,48 @@ pub fn scene(w: &World, s: SettleId) -> Scene {
         ongoing.push(item("mourning_others", format!("ほかにも{}軒が喪に服している。", kanji(mourning as i32 - 5)), &[], None, None));
     }
 
+    // people at odds: feuds everybody in the place knows about
+    {
+        let mut feuds: Vec<(i32, PersonId, PersonId, Mod)> = Vec::new();
+        for &r in &st.residents {
+            for t in &w.p(r).ties {
+                if !w.present(t.who) || w.p(t.who).home != s {
+                    continue;
+                }
+                let sum: i32 = t.mods.iter().map(|m| m.v as i32).sum();
+                let back = mind::mods_sum(w, t.who, r);
+                // tell each pair once, from the side that feels it more
+                if sum <= mind::FEUD && (sum, r) < (back, t.who) {
+                    if let Some(m) = mind::chief_mod(t) {
+                        feuds.push((sum, r, t.who, m));
+                    }
+                }
+            }
+        }
+        feuds.sort_by_key(|f| (f.0, f.1, f.2));
+        for &(_, a, b, m) in feuds.iter().take(3) {
+            let (x, y) = (tr(w, a), tr(w, b));
+            let since = since_text(now, m.day);
+            let ev = w.log.get(m.ev);
+            let text = match (m.why, ev.map(|e| e.a)) {
+                (Why::Quarrel, Some(topic)) if ev.map_or(false, |e| e.kind == EventKind::Quarrel) => format!("{x}と{y}は、{}のことで{since}仲たがいしている。道で会っても口をきかない。", n::quarrel_topic(topic)),
+                (Why::Rival, _) => format!("同じ商売の{x}と{y}は、客の取り合いがもとで{since}犬猿の仲だ。"),
+                (Why::InLawFriction, _) => format!("{x}と、同じ屋根の下の{}は、{since}折り合いが悪い。", n::person_ref(w, b, RefStyle::KinOf(a), now)),
+                (Why::Jilted, _) => format!("{x}は、破談のことで{y}を{since}許していない。両家は行き来を絶っている。"),
+                (Why::PassedOver, _) => format!("{x}は、跡目を継いだ{}と{since}口をきいていない。", n::person_ref(w, b, RefStyle::KinOf(a), now)),
+                (Why::Refused, _) => format!("{x}は、縁談を阻んだ{y}を{since}恨んでいる。"),
+                (Why::HarshMaster, _) => format!("{x}は、かつての師の{y}と、年季が明けてからも口をきかない。"),
+                _ => format!("{x}と{y}は{since}仲たがいしていて、道で会っても口をきかない。"),
+            };
+            ongoing.push(item("feud", text, &[a, b], Some(m.day), Some(m.ev)));
+        }
+    }
+
     // a steady order: the place's troubles first, then the sick, the bereaved, the new
-    const ORDER: [&str; 18] = ["shortage", "stores_low", "hard_winter", "weather", "no_trade", "ill", "bedridden", "ill_others", "failing", "mourning", "mourning_others", "newborn", "with_child", "with_child_others", "betrothed", "newcomer", "new_house", "new_to_work"];
+    const ORDER: [&str; 22] = [
+        "plague", "road_closed", "famine", "shortage", "stores_low", "hard_winter", "weather", "no_trade", "ill", "bedridden", "ill_others", "failing", "mourning", "mourning_others", "newborn", "with_child",
+        "with_child_others", "betrothed", "feud", "newcomer", "new_house", "new_to_work",
+    ];
     ongoing.sort_by_key(|i| ORDER.iter().position(|&k| k == i.kind).unwrap_or(ORDER.len()));
 
     // --- recent: the last fourteen days, what the standing situations above do not already tell ---
@@ -649,7 +777,7 @@ pub fn scene(w: &World, s: SettleId) -> Scene {
         }
         use EventKind::*;
         let skip = match ev.kind {
-            Born | FellIll | TookToBed | BeganToFail | Betrothed | Conceived | Funeral | Widowed | HouseholdFounded | Arrived | TookUpWork => true,
+            Born | FellIll | TookToBed | BeganToFail | Betrothed | Conceived | Funeral | Widowed | HouseholdFounded | Arrived | TookUpWork | EpidemicBegan | RoadClosed => true,
             Moved => ev.place == s, // arrivals are told as newcomers; departures stay
             Died => {
                 let hh = w.p(ev.actor).household;
@@ -662,7 +790,7 @@ pub fn scene(w: &World, s: SettleId) -> Scene {
         }
         let text = format!("{}、{}", n::relative_text(now, ev.day), n::render_event_with(w, ev, ev.kind == Moved));
         recent.push(event_item(w, ev, text));
-        if recent.len() >= 8 {
+        if recent.len() >= 10 {
             break;
         }
     }
@@ -671,7 +799,7 @@ pub fn scene(w: &World, s: SettleId) -> Scene {
     let heard: Vec<Item> = news_between(w, s, now - 6, now)
         .into_iter()
         .filter(|x| !x.local)
-        .map(|x| Item { kind: x.kind, text: x.text, people: tags(w, &x.actors.iter().map(|&a| PersonId(a)).collect::<Vec<_>>()), day: Some(x.day), event: Some(x.id) })
+        .map(|x| Item { kind: x.kind, text: x.text, people: tags(w, &x.actors.iter().map(|&a| PersonId(a)).collect::<Vec<_>>()), day: Some(x.day), event: Some(x.id), via: x.via, stage: x.stage })
         .collect();
 
     let upcoming = calendar(w, s, 10);
@@ -859,12 +987,218 @@ fn routine(w: &World, p: &Person, st: &Settlement) -> String {
 
 /// A handful of named residents one would see about, each with one line
 /// drawn from their state. The pick changes from day to day (keyed).
+/// What a recent small event leaves on someone's face: (line, the other person).
+/// Only events the person took part in, and only kinds a passer-by could notice.
+fn after_event(w: &World, r: PersonId, ev: &Event) -> Option<(String, PersonId)> {
+    use EventKind::*;
+    let now = w.day;
+    let me_actor = ev.actor == r;
+    let other = if me_actor { ev.patient } else { ev.actor };
+    if other.is_none() && ev.kind != WordCame {
+        return None;
+    }
+    let o = |style_of: PersonId| n::person_ref(w, other, RefStyle::KinOf(style_of), now);
+    let when = ago(now, ev.day);
+    let v = (ev.id.0 ^ r.0) % 2;
+    let line = match (ev.kind, me_actor) {
+        (Visited, true) => match ev.a {
+            0 => format!("{when}、病の床にある{}を見舞い、容体を気にかけている。", o(r)),
+            1 => format!("{when}も、年老いた{}の様子を見に立ち寄った。", o(r)),
+            2 => format!("{when}、{}の家へ悔やみを述べに行った。", o(r)),
+            3 => format!("{when}、{}の家へ赤子の顔を見に行き、その話ばかりしている。", o(r)),
+            _ => format!("{when}、{}の家に寄って話しこんできた。", o(r)),
+        },
+        (Visited, false) => match ev.a {
+            1 => format!("{when}、{}が様子を見に来てくれたと、うれしそうに話している。", o(r)),
+            2 => format!("{when}、{}が悔やみに来てくれた。", o(r)),
+            3 => format!("{when}、{}が赤子の顔を見に来てくれた。", o(r)),
+            4 => format!("{when}、{}が訪ねてきて、久しぶりに長話をした。", o(r)),
+            _ => return None,
+        },
+        (Gift, true) => format!("{when}、{}に{}を届けた。", o(r), n::gift_word(Occupation::from_code(ev.a), ev.day, ev.id.0)),
+        (Gift, false) => {
+            let what = n::gift_word(Occupation::from_code(ev.a), ev.day, ev.id.0);
+            if v == 0 {
+                format!("{when}、{}から{what}をもらい、会う人ごとに礼を言っている。", o(r))
+            } else {
+                format!("{}にもらった{what}を、家の者と分けたところだ。", o(r))
+            }
+        }
+        (LentHand, true) => match ev.a {
+            0 => format!("自分の畑を後まわしにして、{}の家の刈り入れを手伝っている。", o(r)),
+            1 => format!("{when}、{}の家の屋根の繕いを手伝った。", o(r)),
+            2 => format!("{when}、冬に備えて{}の家の薪割りを手伝った。", o(r)),
+            _ => format!("このところ、{}の仕事をよく手伝っている。", o(r)),
+        },
+        (LentHand, false) => match ev.a {
+            0 => format!("{}に刈り入れを手伝ってもらい、助かったと話している。", o(r)),
+            1 => format!("{when}、{}に屋根を繕ってもらった。", o(r)),
+            2 => format!("{when}、{}に薪を割ってもらい、軒下に積み上げたところだ。", o(r)),
+            _ => return None,
+        },
+        (Quarrel, _) => {
+            let topic = n::quarrel_topic(ev.a);
+            if ev.b == 1 {
+                format!("{when}、{topic}のことで{}と言い争ってから、口をきいていない。", o(r))
+            } else if v == 0 {
+                format!("{when}、{topic}のことで{}と言い争い、まだ腹の虫がおさまらない。", o(r))
+            } else {
+                format!("{topic}のことで{}とやり合ったのが{}。まだ気まずそうにしている。", o(r), n::relative_text(now, ev.day))
+            }
+        }
+        (Reconciled, _) => format!("{when}、{}と仲直りして、晴れやかな顔をしている。", o(r)),
+        (Helped, false) => {
+            let what = match ev.a {
+                0 => "焼け出されたところを泊めてもらい",
+                1 => "病人を抱えたところに手を貸してもらい",
+                2 => "麦を分けてもらい",
+                _ => "流行り病のさなかに食べ物を運んでもらい",
+            };
+            format!("{}に{what}、恩に着ている。", o(r))
+        }
+        (KinVisit, false) if now - ev.day <= ev.b.max(1) => {
+            let from = n::sname(w, SettleId(ev.a.max(0) as u16));
+            let who = n::person_ref(w, other, RefStyle::KinOf(r), now);
+            format!("{from}から{who}が訪ねてきていて、家がにぎやかだ。")
+        }
+        (SuitRefused, true) => format!("{}との縁組を{}に断られ、ふさぎこんでいる。", w.p(other).given, n::person_ref(w, ev.third, RefStyle::Trade, now)),
+        (WordCame, true) => {
+            let about = ev.patient;
+            let from = n::sname(w, SettleId(ev.b.max(0) as u16));
+            let who = n::person_ref(w, about, RefStyle::KinOf(r), ev.day);
+            let cause = w.log.get(ev.causes[0]).map(|e| e.kind);
+            match cause {
+                Some(Died) => format!("{from}の{who}が亡くなったと{when}聞かされ、沈んでいる。"),
+                Some(Born) => format!("{from}の{who}に子が生まれたと聞き、顔をほころばせている。"),
+                Some(Married) => format!("{from}の{who}が祝言を挙げたと聞き、喜んでいる。"),
+                _ => format!("{when}、{from}の{who}の消息を聞いたところだ。"),
+            }
+        }
+        _ => return None,
+    };
+    Some((line, if ev.kind == WordCame { ev.patient } else { other }))
+}
+
+/// What a standing tie shows on an ordinary day: (line, the other, category).
+fn tie_line(w: &World, r: PersonId, luck: u32) -> Option<(String, PersonId, u8)> {
+    let now = w.day;
+    let p = w.p(r);
+    let age = p.age_on(now);
+    let month = Date::from_day(now).month;
+    let s = p.home;
+    // the tie that shows most today: keyed by the day so that it changes
+    let n_ties = p.ties.len();
+    if n_ties == 0 {
+        return None;
+    }
+    for k in 0..n_ties {
+        let t = &p.ties[(luck as usize + k) % n_ties];
+        let Some(m) = mind::chief_mod(t) else { continue };
+        let other = t.who;
+        let o = w.p(other);
+        let here = o.present() && o.home == s;
+        let sum: i32 = t.mods.iter().map(|x| x.v as i32).sum();
+        let ko = n::person_ref(w, other, RefStyle::KinOf(r), now);
+        let same_roof = here && o.household == p.household;
+        let up = o.health.is_up();
+        let line: (String, u8) = match m.why {
+            Why::Grief if !o.present() && now - m.day <= 2 * DAYS_PER_YEAR => {
+                let kin = n::kin_label(w, r, other).unwrap_or_default();
+                let lines = [
+                    format!("{}亡くした{kin}{}のことを、いまもよく口にする。", ago(now, m.day), o.given),
+                    format!("亡き{kin}{}の話になると、ふっと黙りこむ。", o.given),
+                ];
+                (lines[luck as usize % 2].clone(), 12)
+            }
+            Why::Playmate if here && up && age < 13 && o.age_on(now) < 14 => {
+                let play = match month {
+                    1 | 2 => ["小川に笹舟を流している。", "ぬかるみを跳びこえて競争している。"],
+                    3 | 4 => ["野で花を摘んでいる。", "蝶を追いかけて走り回っている。"],
+                    5 => ["軒下で雨のやむのを待っている。", "水たまりを跳びこえて遊んでいる。"],
+                    6 | 7 => ["川で水遊びをしている。", "日暮れどき、蛍を追いかけている。"],
+                    8 => ["とんぼを追いかけている。", "畑で落ち穂拾いを手伝っている。"],
+                    9 => ["木の実を拾い集めている。", "落ち葉の山に飛びこんで遊んでいる。"],
+                    _ => ["雪玉を投げ合っている。", "そりで坂をすべっている。"],
+                }[luck as usize % 2];
+                let lead = ["いつものように", "今日も"][(luck as usize / 2) % 2];
+                (format!("{lead}{}と連れ立って、{play}", o.given), 13)
+            }
+            Why::Playmate if here && up && age >= 13 && sum >= 10 => {
+                let place = if month >= 10 { "炉端で" } else { ["井戸端で", "道ばたで", "木陰で"][luck as usize % 3] };
+                (format!("幼なじみの{ko}と、{place}立ち話をしている。"), 14)
+            }
+            Why::Mentor if here && up => {
+                let ev = w.log.get(m.ev);
+                let craft = n::craft_word(Occupation::from_code(ev.map_or(0, |e| e.a)));
+                if p.born < o.born {
+                    if o.age_on(now) > 16 {
+                        continue;
+                    }
+                    (format!("近所の{}をそばに座らせて、{craft}を教えている。", n::person_ref(w, other, RefStyle::Trade, now)), 15)
+                } else {
+                    if age > 16 {
+                        continue;
+                    }
+                    (format!("{}のところへ通って、{craft}を教わっている。", n::person_ref(w, other, RefStyle::Trade, now)), 15)
+                }
+            }
+            Why::InLawFriction if same_roof && sum <= -20 => (format!("{ko}とは家の切り盛りのことで折り合いが悪く、外に出て息をついている。"), 16),
+            Why::InLawWarmth if same_roof && up && sum >= 20 => (format!("{ko}と気が合い、連れ立って{}。", if month >= 10 { "炉端で糸を繰っている" } else { "洗い場へ下りていく" }), 16),
+            Why::Rival if here && sum <= -20 => (format!("同じ{}の{}とは客を取り合う仲で、道で会っても目を合わせない。", n::occ_name(o.trade, o.sex), o.given), 17),
+            Why::Quarrel | Why::Jilted | Why::PassedOver | Why::Refused | Why::HarshMaster if here && sum <= mind::FEUD => {
+                let ev = w.log.get(m.ev);
+                let about = match (m.why, ev) {
+                    (Why::Quarrel, Some(e)) if e.kind == EventKind::Quarrel => format!("{}のことで", n::quarrel_topic(e.a)),
+                    (Why::Jilted, _) => "破談のことで".to_string(),
+                    (Why::PassedOver, _) => "跡目のことで".to_string(),
+                    (Why::Refused, _) => "縁談を阻まれたことで".to_string(),
+                    _ => String::new(),
+                };
+                (format!("{about}{ko}とは仲たがいしたままで、顔を合わせないように道を選んでいる。"), 17)
+            }
+            Why::Helped | Why::Healed | Why::TookIn if here && now - m.day <= 3 * DAYS_PER_YEAR && sum >= 20 => {
+                let what = match m.why {
+                    Why::Healed => "病を看てもらった",
+                    Why::TookIn => "引き取って育ててくれた",
+                    _ => "苦しいときに助けてくれた",
+                };
+                (format!("{what}{ko}に、いまも会うたびに頭を下げる。"), 18)
+            }
+            Why::Kindness | Why::Reconciled | Why::Mourned | Why::Admired if here && up && !same_roof && sum >= mind::FRIEND && age >= 13 => {
+                let place = if month >= 10 { "炉端で" } else { ["井戸端で", "軒先で", "畑の畦で"][luck as usize % 3] };
+                (format!("仲のよい{ko}と、{place}話しこんでいる。"), 14)
+            }
+            _ => continue,
+        };
+        return Some((line.0, other, line.1));
+    }
+    None
+}
+
 fn people_about(w: &World, s: SettleId, window: &[&Event], upcoming: &[CalendarEntry]) -> Vec<Seen> {
     let st = w.s(s);
     let now = w.day;
     let month = Date::from_day(now).month;
-    // (score, id, line, category)
-    let mut cands: Vec<(i32, PersonId, String, u8)> = Vec::new();
+    // the small dealings of the last days, by person (newest first)
+    let mut acts: BTreeMap<PersonId, &Event> = BTreeMap::new();
+    for ev in window.iter().rev() {
+        let fresh = match ev.kind {
+            EventKind::SuitRefused => 30,
+            EventKind::WordCame | EventKind::KinVisit | EventKind::Quarrel | EventKind::Reconciled | EventKind::Helped => 10,
+            EventKind::Visited | EventKind::Gift | EventKind::LentHand => 5,
+            _ => continue,
+        };
+        if ev.day >= now || now - ev.day > fresh {
+            continue;
+        }
+        for who in [ev.actor, ev.patient] {
+            if who.is_some() && !acts.contains_key(&who) {
+                acts.insert(who, ev);
+            }
+        }
+    }
+    // (score, id, line, category, kind, the other, event)
+    let mut cands: Vec<(i32, PersonId, String, u8, &'static str, PersonId, Option<u32>)> = Vec::new();
     for &r in &st.residents {
         let p = w.p(r);
         let age = p.age_on(now);
@@ -894,7 +1228,28 @@ fn people_about(w: &World, s: SettleId, window: &[&Event], upcoming: &[CalendarE
         } else if let Some(e) = came {
             let from = if e.kind == EventKind::Moved { n::sname(w, SettleId(e.a.max(0) as u16)) } else { "よその土地".to_string() };
             (250, format!("{from}から移ってきて、まだ日が浅い。"), 5)
-        } else if matches!(p.health, Health::Failing { .. }) {
+        } else {
+            (0, String::new(), 0)
+        };
+        if cat != 0 {
+            cands.push((luck + bonus, r, line, cat, "state", PersonId::NONE, None));
+            continue;
+        }
+        // something that happened between this person and another these last days
+        if let Some(ev) = acts.get(&r) {
+            if let Some((line, other)) = after_event(w, r, ev) {
+                cands.push((luck + 260, r, line, 11, "event", other, Some(ev.id.0)));
+                continue;
+            }
+        }
+        // a tie that shows (not every day: people also simply work)
+        if luck % 5 < 3 {
+            if let Some((line, other, cat)) = tie_line(w, r, luck as u32 / 5) {
+                cands.push((luck + 140, r, line, cat, "tie", other, None));
+                continue;
+            }
+        }
+        let (bonus, line, cat): (i32, String, u8) = if matches!(p.health, Health::Failing { .. }) {
             (150, "杖をついて、ゆっくりと歩いている。".to_string(), 6)
         } else if age < 12 {
             let play = match month {
@@ -926,20 +1281,36 @@ fn people_about(w: &World, s: SettleId, window: &[&Event], upcoming: &[CalendarE
             let head = if hh.head == r && hh.plots >= 8 { 60 } else { 0 };
             (head, routine(w, p, st), 10)
         };
-        cands.push((luck + bonus, r, line, cat));
+        cands.push((luck + bonus, r, line, cat, "routine", PersonId::NONE, None));
     }
     cands.sort_by_key(|c| (std::cmp::Reverse(c.0), c.1));
     let mut out: Vec<Seen> = Vec::new();
-    let mut per_cat = [0u8; 16];
-    for (_, r, line, cat) in cands {
-        let cap = if cat == 10 { 4 } else { 1 };
+    let mut per_cat = [0u8; 24];
+    let mut paired: Vec<(PersonId, PersonId)> = Vec::new();
+    for (_, r, line, cat, kind, other, event) in cands {
+        let cap = match cat {
+            10 => 3,
+            11 => 3,
+            14 => 2,
+            _ => 1,
+        };
         if per_cat[cat as usize] >= cap || out.iter().any(|o: &Seen| o.line == line) {
             continue;
         }
+        // one pair, one line (not the same visit from both doors)
+        if other.is_some() && paired.iter().any(|&(a, b)| (a == other && b == r) || (a == r && b == other)) {
+            continue;
+        }
+        if event.is_some() && out.iter().any(|o| o.event == event) {
+            continue;
+        }
         per_cat[cat as usize] += 1;
+        if other.is_some() {
+            paired.push((r, other));
+        }
         let p = w.p(r);
-        out.push(Seen { id: r.0, name: n::full_name(w, r), label: tr(w, r), age: p.age_on(now), line });
-        if out.len() >= 6 {
+        out.push(Seen { id: r.0, name: n::full_name(w, r), label: tr(w, r), age: p.age_on(now), line, kind, with: if other.is_some() { Some(tag(w, other)) } else { None }, event });
+        if out.len() >= 7 {
             break;
         }
     }
@@ -954,13 +1325,14 @@ fn news_of(w: &World, ev: &Event, heard: Day, local: bool) -> News {
     } else {
         format!("〔{}より〕{}、{}", n::sname(w, ev.place), n::month_day_text(ev.day), n::render_event_with(w, ev, false))
     };
-    News { id: ev.id.0, day: ev.day, date: n::date_text(ev.day), heard, local, sig: ev.sig, kind: kind_key(ev.kind), place: if ev.place.is_some() { ev.place.0 as i32 } else { -1 }, text, actors: ev.people().map(|p| p.0).collect() }
+    News { id: ev.id.0, day: ev.day, date: n::date_text(ev.day), heard, local, sig: ev.sig, kind: kind_key(ev.kind), place: if ev.place.is_some() { ev.place.0 as i32 } else { -1 }, text, actors: ev.people().map(|p| p.0).collect(), via: None, stage: None }
 }
 
 /// What a person staying in `s` comes to know during `(from, to]`: local
-/// events of significance >= 1 on their day; events elsewhere of
-/// significance >= 3 once the news has walked the road (one day per route
-/// day). Ordered by the day heard.
+/// events of significance >= 1 on their day; and what named carriers brought
+/// from elsewhere during that time, as it is told here (it may have changed
+/// on the way). A place no carrier reaches hears nothing. Ordered by the day
+/// heard.
 pub fn news_between(w: &World, s: SettleId, from: Day, to: Day) -> Vec<News> {
     let mut out: Vec<News> = Vec::new();
     for ev in events_between(w, s, from, to) {
@@ -968,23 +1340,25 @@ pub fn news_between(w: &World, s: SettleId, from: Day, to: Day) -> Vec<News> {
             out.push(news_of(w, ev, ev.day, true));
         }
     }
-    let max_lag = w.travel_days[s.ix()].iter().copied().max().unwrap_or(0) as i32;
-    // notable is ascending by id, hence by day: scan back to the earliest day that can still matter
-    for &e in w.log.notable.iter().rev() {
-        let ev = &w.log.events[e.ix()];
-        if ev.day <= from - max_lag {
-            break;
-        }
-        if ev.sig < 3 || ev.place.is_none() || ev.place == s {
+    for l in &w.s(s).lore {
+        if l.from.is_none() || l.learned <= from || l.learned > to {
             continue;
         }
-        if ev.kind == EventKind::Moved && ev.a == s.0 as i32 {
-            continue; // already known here: they left from this place
-        }
-        let heard = ev.day + w.travel_days[s.ix()][ev.place.ix()] as i32;
-        if heard > from && heard <= to {
-            out.push(news_of(w, ev, heard, false));
-        }
+        let ev = &w.log.events[l.event.ix()];
+        out.push(News {
+            id: ev.id.0,
+            day: ev.day,
+            date: n::date_text(ev.day),
+            heard: l.learned,
+            local: false,
+            sig: ev.sig,
+            kind: kind_key(ev.kind),
+            place: if ev.place.is_some() { ev.place.0 as i32 } else { -1 },
+            text: n::news_text(w, s, l, to),
+            actors: ev.people().map(|p| p.0).collect(),
+            via: via_of(w, l),
+            stage: Some(stage_key(l.stage)),
+        });
     }
     out.sort_by_key(|x| (x.heard, x.id));
     out

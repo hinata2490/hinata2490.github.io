@@ -12,6 +12,7 @@
 use crate::economy;
 use crate::events::*;
 use crate::households::{self, NewPerson};
+use crate::mind;
 use crate::ids::*;
 use crate::model::*;
 use crate::names;
@@ -57,6 +58,16 @@ fn decline_rate(age: i32) -> u64 {
         90..=94 => 400_000,
         _ => 700_000,
     }
+}
+
+/// Onsets per million per year while a fever of middling virulence is in a
+/// place: over the two to four months it stays, about a third of the people
+/// take it (a mild one finds a quarter, a grave one nearly half).
+const PLAGUE_ONSET: u64 = 1_500_000;
+
+/// How hard the fever now in `s` is (1 mild, 2 hard, 3 grave).
+fn virulence(w: &World, s: SettleId) -> i64 {
+    w.log.get(w.s(s).plague_event).map_or(1, |e| e.b.clamp(1, 3)) as i64
 }
 
 fn accident_rate(p: &Person, age: i32) -> u64 {
@@ -125,6 +136,8 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
     let p = w.p(pid);
     let st = w.s(p.home);
     let shortage = st.shortage_since.is_some();
+    let famine = st.famine_event.is_some();
+    let plague = st.plague_until >= day;
     let hard_winter = st.hard_winter_until >= day;
     let roll = Rng::keyed(w.seed, pid.0 as u64, day as i64, P::LIFE_ROLL).below(1_000_000) as u64;
     let mut edge: u64 = 0;
@@ -150,16 +163,21 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
     if day_of_year(day) >= 270 {
         onset = onset * 13 / 10; // winter
     }
-    if shortage {
+    if famine {
+        onset = onset * 4;
+    } else if shortage {
         onset = onset * 2;
     }
     let exposed = age >= 60 || age < 3;
     if hard_winter && exposed {
         onset = onset * 18 / 10;
     }
-    edge += onset / TICKS_PER_YEAR;
+    // the fever takes whom it finds, whatever their age
+    let fever = if plague { PLAGUE_ONSET * [8, 11, 15][virulence(w, p.home) as usize - 1] / 10 } else { 0 };
+    edge += (onset + fever) / TICKS_PER_YEAR;
     if roll < edge {
-        fall_ill(w, pid, age, shortage, hard_winter && exposed);
+        let by_fever = plague && roll >= edge - fever / TICKS_PER_YEAR;
+        fall_ill(w, pid, age, shortage, hard_winter && exposed, by_fever);
         return;
     }
 
@@ -252,6 +270,9 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
         } else {
             Reason::Work
         };
+        // someone they cannot bear to live beside any longer (looked up only
+        // when the roll is low enough for it to matter)
+        let enemy_if = |bound: u64| if roll < bound && !p.ties.is_empty() { mind::enemy_at_home(w, pid) } else { None };
         if p.spouse.is_none() && age <= 40 && p.occupation.is_working() && (hh.head != pid || alone) {
             let has_small = p.children.iter().any(|&c| w.present(c) && w.p(c).age_on(day) < 16);
             if !has_small {
@@ -262,9 +283,14 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
                 if st.prosperity < 300 {
                     rate += 10_000;
                 }
-                edge += rate / TICKS_PER_YEAR;
+                let enemy = enemy_if(edge + (rate + 60_000) / TICKS_PER_YEAR);
+                let feud: u64 = if enemy.is_some() { 60_000 } else { 0 };
+                edge += (rate + feud) / TICKS_PER_YEAR;
                 if roll < edge {
-                    households::migrate_single(w, pid, reason);
+                    match enemy {
+                        Some((foe, why)) if roll >= edge - feud / TICKS_PER_YEAR => households::migrate_single(w, pid, Reason::Feud, foe, why),
+                        _ => households::migrate_single(w, pid, reason, PersonId::NONE, EventId::NONE),
+                    }
                     return;
                 }
             }
@@ -276,11 +302,16 @@ pub fn life_tick(w: &mut World, pid: PersonId) {
             } else {
                 800
             };
-            edge += rate / TICKS_PER_YEAR;
+            let enemy = enemy_if(edge + (rate + 25_000) / TICKS_PER_YEAR);
+            let feud: u64 = if enemy.is_some() { 25_000 } else { 0 };
+            edge += (rate + feud) / TICKS_PER_YEAR;
             if roll < edge {
                 let fit = hh.members.iter().all(|&m| !matches!(w.p(m).health, Health::Ill { .. } | Health::Bedridden { .. }));
                 if fit {
-                    households::migrate_family(w, pid, reason);
+                    match enemy {
+                        Some((foe, why)) if roll >= edge - feud / TICKS_PER_YEAR => households::migrate_family(w, pid, Reason::Feud, foe, why),
+                        _ => households::migrate_family(w, pid, reason, PersonId::NONE, EventId::NONE),
+                    }
                 }
             }
         }
@@ -318,10 +349,23 @@ fn milestones(w: &mut World, pid: PersonId, age: i32, age_days: i32) {
     if age_days % DAYS_PER_YEAR < 6 && age >= 62 && w.h(p.household).members.len() == 1 && p.betrothed.is_none() {
         let can_travel = p.health.is_up();
         let mut kids: Vec<PersonId> = p.children.iter().copied().filter(|&c| w.present(c) && w.p(c).age_on(day) >= 18 && (can_travel || w.p(c).home == p.home)).collect();
+        // the eldest at hand, by custom — unless there is bad blood under that roof
         kids.sort_by_key(|&c| (w.p(c).home != p.home, w.p(c).born, c));
-        if let Some(&child) = kids.first() {
-            households::move_in_with(w, pid, child);
+        if let Some(&first) = kids.first() {
+            let sour = |c: PersonId| {
+                let sp = w.p(c).spouse;
+                mind::mods_sum(w, pid, c).min(if sp.is_some() { mind::mods_sum(w, pid, sp).min(mind::mods_sum(w, sp, pid)) } else { 0 })
+            };
+            let child = if sour(first) <= -20 { kids.iter().copied().find(|&c| sour(c) > -20) } else { None };
+            match child {
+                Some(c) => households::move_in_with(w, pid, c, first),
+                None => households::move_in_with(w, pid, first, PersonId::NONE),
+            }
         }
+    }
+    // Once a year, around the birthday: old grudges and old kindnesses fade a little.
+    if age_days % DAYS_PER_YEAR < 6 {
+        mind::decay(w, pid);
     }
     // Once a year, around the birthday: skill grows with practice toward a personal ceiling.
     let p = w.p(pid);
@@ -455,7 +499,18 @@ pub fn finish_apprenticeship(w: &mut World, pid: PersonId, reason: Reason) {
     if w.h(hh).head == pid {
         w.hm(hh).craft = Some(trade);
     }
-    let ev = w.ev(EventKind::FinishedApprenticeship, home).actor(pid).a(trade.code()).reason(reason);
+    // the master they learned under (if still about), and how the years with them went
+    let started = w.p(pid).life.iter().rev().map(|&e| &w.log.events[e.ix()]).find(|e| e.kind == EventKind::TookUpWork && e.actor == pid);
+    let (master, began) = started.map_or((PersonId::NONE, EventId::NONE), |e| (e.third, e.id));
+    let master = if w.present(master) && w.p(master).home == home { master } else { PersonId::NONE };
+    let mut bitter = 0;
+    // (a parent's workshop is another matter: what passes there is the family's own)
+    if master.is_some() && !w.is_kin(pid, master) {
+        let (m, a) = (w.p(master).traits, w.p(pid).traits);
+        let chance = (200 - m.kind as i32 * 3 - a.diligent as i32 * 2).clamp(40, 600) as u32;
+        bitter = Rng::keyed(w.seed, pid.0 as u64, master.0 as i64, P::MASTER_BOND).permille(chance) as i32;
+    }
+    let ev = w.ev(EventKind::FinishedApprenticeship, home).actor(pid).third(master).a(trade.code()).b(bitter).reason(reason).cause(began);
     w.commit(ev);
 }
 
@@ -483,20 +538,23 @@ fn retire(w: &mut World, pid: PersonId, reason: Reason) {
 
 // ----- illness, decline, death ------------------------------------------------------------------------
 
-fn fall_ill(w: &mut World, pid: PersonId, age: i32, shortage: bool, cold: bool) {
+fn fall_ill(w: &mut World, pid: PersonId, age: i32, shortage: bool, cold: bool, fever: bool) {
     let day = w.day;
     let p = w.p(pid);
     let home = p.home;
     let mut rng = Rng::keyed(w.seed, pid.0 as u64, day as i64, P::ILL_SEVERITY);
     let r = rng.below(1000);
-    let severity: u8 = if r < 550 {
+    let (mild, middling) = if fever { (300, 750) } else { (550, 880) };
+    let severity: u8 = if r < mild {
         1
-    } else if r < 880 {
+    } else if r < middling {
         2
     } else {
         3
     };
-    let cause = if shortage && rng.permille(600) {
+    let cause = if fever {
+        Reason::Plague
+    } else if shortage && rng.permille(if w.s(home).famine_event.is_some() { 850 } else { 600 }) {
         Reason::Hunger
     } else if cold && rng.permille(600) {
         Reason::Cold
@@ -516,7 +574,12 @@ fn fall_ill(w: &mut World, pid: PersonId, age: i32, shortage: bool, cold: bool) 
     if was_frail {
         fatal = fatal * 15 / 10;
     }
-    if cause != Reason::Illness {
+    if cause == Reason::Plague {
+        // it kills the strong almost as readily as the weak
+        fatal = fatal * 13 / 10 + (6 + 20 * virulence(w, home)) * severity as i64;
+    } else if cause == Reason::Hunger && w.s(home).famine_event.is_some() {
+        fatal = fatal * 22 / 10;
+    } else if cause != Reason::Illness {
         fatal = fatal * 14 / 10;
     }
     let outcome = if rng.permille(fatal.clamp(0, 920) as u32) {
@@ -526,21 +589,43 @@ fn fall_ill(w: &mut World, pid: PersonId, age: i32, shortage: bool, cold: bool) 
     } else {
         Outcome::Recover
     };
-    let length = match severity {
-        1 => 6 + rng.below(18),
-        2 => 14 + rng.below(46),
-        _ => 10 + rng.below(90),
+    let length = match (severity, fever) {
+        (1, false) => 6 + rng.below(18),
+        (2, false) => 14 + rng.below(46),
+        (_, false) => 10 + rng.below(90),
+        (1, true) => 5 + rng.below(10),
+        (_, true) => 6 + rng.below(22),
     } as i32;
     let st = w.s(home);
     let because = match cause {
-        Reason::Hunger => st.shortage_event,
+        Reason::Hunger => {
+            if st.famine_event.is_some() {
+                st.famine_event
+            } else {
+                st.shortage_event
+            }
+        }
         Reason::Cold => st.winter_event,
+        Reason::Plague => st.plague_event,
         _ => EventId::NONE,
     };
     let ev = w.ev(EventKind::FellIll, home).actor(pid).a(severity as i32).sig(if severity == 1 { 0 } else { 1 }).reason(cause).cause(because);
     let onset = w.commit(ev);
     w.pm(pid).health = Health::Ill { since: day, severity, cause, outcome, outcome_day: day + length, onset, was_frail };
     w.schedule(day + length, Scheduled::IllnessEnds(pid));
+    // A house laid low: when the one who keeps it going is gravely ill, or
+    // few hands are left to nurse, a neighbour may come to help.
+    let hh = w.h(w.p(pid).household);
+    let grave = severity == 3 && age >= 16 && length >= 12;
+    if grave && w.log.get(because).map_or(true, |e| e.kind != EventKind::Famine) {
+        let hands = hh.members.iter().filter(|&&m| m != pid && w.p(m).age_on(day) >= 15 && w.p(m).health.is_up()).count();
+        let need = if hh.head == pid || hands == 0 { 520 } else if hands == 1 { 260 } else { 90 };
+        if rng.permille(need) {
+            if let Some(helper) = mind::pick_helper(w, pid) {
+                mind::help(w, helper, pid, if fever { 3 } else { 1 }, onset);
+            }
+        }
+    }
 }
 
 /// The fated end of an illness arrives (from the queue).
@@ -559,6 +644,7 @@ pub fn illness_ends(w: &mut World, pid: PersonId) {
             let dc = match cause {
                 Reason::Hunger => DeathCause::Hunger,
                 Reason::Cold => DeathCause::Cold,
+                Reason::Plague => DeathCause::Plague,
                 _ => DeathCause::Illness,
             };
             let second = w.log.events[onset.ix()].causes[0];
@@ -568,8 +654,24 @@ pub fn illness_ends(w: &mut World, pid: PersonId) {
             let frail = was_frail || outcome == Outcome::RecoverFrail;
             w.pm(pid).health = if frail { Health::Frail } else { Health::Well };
             let left_frail = outcome == Outcome::RecoverFrail;
-            let sig = if severity == 1 { 0 } else { 1 };
-            let ev = w.ev(EventKind::Recovered, home).actor(pid).a(left_frail as i32).b(day - since).sig(sig).cause(onset);
+            // a healer of the place who sat by a grave illness is remembered for it
+            let mut healer = PersonId::NONE;
+            if severity >= 2 && day - since >= 10 {
+                let mut rng = Rng::keyed(w.seed, pid.0 as u64, day as i64, P::HEALER);
+                let hs: Vec<PersonId> = w.s(home).residents.iter().copied().filter(|&r| r != pid && w.p(r).occupation == Occupation::Healer && w.p(r).household != w.p(pid).household).collect();
+                if let Some(&h) = rng.pick(&hs) {
+                    if rng.permille(if severity == 3 { 800 } else { 350 }) {
+                        healer = h;
+                    }
+                }
+            }
+            // routine recoveries are nobody's news; one pulled back from a grave illness is
+            let sig = match severity {
+                1 => 0,
+                2 => (healer.is_some() || left_frail || day - since >= 14 || cause == Reason::Plague) as u8,
+                _ => 1 + healer.is_some() as u8,
+            };
+            let ev = w.ev(EventKind::Recovered, home).actor(pid).third(healer).a(left_frail as i32).b(day - since).sig(sig).reason(cause).cause(onset);
             w.commit(ev);
         }
     }
@@ -689,6 +791,7 @@ pub fn die(w: &mut World, pid: PersonId, cause: DeathCause, reason: Reason, caus
     if w.present(spouse) {
         let sp = w.pm(spouse);
         sp.spouse = PersonId::NONE;
+        sp.late_spouse = pid;
         sp.widowed = Some(day);
         let ev = w.ev(EventKind::Widowed, w.p(spouse).home).actor(spouse).patient(pid).sig(0).reason(Reason::Death).cause(death);
         w.commit(ev);
@@ -742,6 +845,7 @@ pub fn funeral(w: &mut World, pid: PersonId) {
     let sig = if p.age_on(p.died.unwrap_or(day)) < 2 { 0 } else { 1 };
     let ev = w.ev(EventKind::Funeral, place).actor(pid).patient(mourner).sig(sig).reason(Reason::Custom).cause(death);
     w.commit(ev);
+    mind::mourn(w, pid, death);
 }
 
 // ----- courtship ------------------------------------------------------------------------------------------
@@ -760,8 +864,9 @@ pub fn eligible_single(p: &Person, age: i32, day: Day) -> bool {
     }
 }
 
-/// How well two people suit each other. (M1b will replace this with real
-/// personal regard; everything about attraction lives in this one function.)
+/// How well two people suit each other: a fixed chemistry, likeness of
+/// nature, and what has passed between them (childhood friends court each
+/// other; people who have quarrelled do not).
 pub fn match_score(w: &World, a: PersonId, b: PersonId) -> i32 {
     let (pa, pb) = (w.p(a), w.p(b));
     let (m, f) = if pa.sex == Sex::Male { (pa, pb) } else { (pb, pa) };
@@ -779,7 +884,8 @@ pub fn match_score(w: &World, a: PersonId, b: PersonId) -> i32 {
     // families are in no hurry to marry off the very young
     let (am, af) = (m.age_on(w.day), f.age_on(w.day));
     let green = (22 - am).max(0) * 20 + (20 - af).max(0) * 25;
-    500 + chemistry + likeness + warmth + same_culture - age_pen - baggage - green
+    let regard = if pa.ties.is_empty() && pb.ties.is_empty() { 0 } else { mind::mods_sum(w, a, b) + mind::mods_sum(w, b, a) };
+    500 + chemistry + likeness + warmth + same_culture - age_pen - baggage - green + regard
 }
 
 /// A match must be at least this good to become a betrothal.
@@ -839,12 +945,32 @@ fn seek_partner(w: &mut World, pid: PersonId) {
         if score < MATCH_THRESHOLD + choosiness(w, c) || w.too_close(pid, c) {
             continue;
         }
-        let (m, f) = if p.sex == Sex::Male { (pid, c) } else { (c, pid) };
+        // nobody asks twice at a door that was shut in their face
+        let their_head = w.h(w.p(c).household).head;
+        if mind::find_mod(w, pid, their_head, Why::Refused).is_some() || mind::find_mod(w, c, w.h(w.p(pid).household).head, Why::Refused).is_some() {
+            continue;
+        }
+        let (m, f) = if w.p(pid).sex == Sex::Male { (pid, c) } else { (c, pid) };
+        // The two houses must consent: bad blood between them, or between a
+        // head and the suitor, and the match is refused.
+        let (regard, sour, why) = mind::house_regard(w, m, f);
+        let refuse = regard < 0 && rng.permille(((-regard - 8) * 30).clamp(0, 1000) as u32);
+        let class = if regard <= -15 { 0 } else if regard >= 15 { 1 } else { 2 };
+        w.tally.courtships[class][0] += 1;
+        if refuse {
+            let ev = w.ev(EventKind::SuitRefused, w.p(c).home).actor(pid).patient(c).third(sour).sig(2).reason(Reason::Feud).cause(why);
+            w.commit(ev);
+            return;
+        }
+        w.tally.courtships[class][1] += 1;
         let both_first = w.p(m).widowed.is_none() && w.p(f).widowed.is_none();
         let trad = w.p(m).traits.traditional as i32 + w.p(f).traits.traditional as i32;
-        let reason = if both_first && rng.permille((350 + trad).clamp(50, 800) as u32) { Reason::Arranged } else { Reason::Love };
+        let playmates = mind::find_mod(w, m, f, Why::Playmate).or_else(|| mind::find_mod(w, f, m, Why::Playmate)).map_or(EventId::NONE, |x| x.ev);
+        let reason = if playmates.is_none() && both_first && rng.permille((350 + trad).clamp(50, 800) as u32) { Reason::Arranged } else { Reason::Love };
         let wedding_day = day + 30 + rng.below(75) as i32;
-        let ev = w.ev(EventKind::Betrothed, w.p(f).home).actor(m).patient(f).a(wedding_day).reason(reason);
+        // two who were inseparable as children: the whole place has seen this coming
+        let sig = if playmates.is_some() { 2 } else { 1 };
+        let ev = w.ev(EventKind::Betrothed, w.p(f).home).actor(m).patient(f).a(wedding_day).sig(sig).reason(reason).cause(playmates);
         let betrothal = w.commit(ev);
         for (x, y) in [(m, f), (f, m)] {
             let q = w.pm(x);
@@ -853,6 +979,13 @@ fn seek_partner(w: &mut World, pid: PersonId) {
             q.wedding_day = wedding_day;
         }
         w.schedule(wedding_day, Scheduled::Wedding(m, f));
+        // Between the promise and the day, the two houses must agree on the
+        // terms: sometimes they cannot, the likelier the cooler they are.
+        let mut drng = Rng::keyed(w.seed, (m.0 as u64) << 32 | f.0 as u64, day as i64, P::DISPUTE);
+        if drng.permille((22 + (-regard).max(0) * 12 - regard.max(0) / 4).clamp(4, 600) as u32) {
+            let at = day + 6 + drng.below((wedding_day - day - 10).max(1) as u32) as i32;
+            w.schedule(at, Scheduled::Dispute(m, f));
+        }
         return;
     }
 }

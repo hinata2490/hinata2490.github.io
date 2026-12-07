@@ -38,6 +38,34 @@
 //! | HardWinter .. Hail     | -          | -            | -            | -                 | -                  |
 //! | Fire                   | head       | -            | -            | wealth lost       | household id       |
 //! | Cleared                | -          | -            | -            | plots added       | -                  |
+//! | Visited                | visitor    | visited      | -            | 0 sick, 1 old, 2 bereaved, 3 newborn, 4 a call | - |
+//! | Gift                   | giver      | receiver     | -            | what (trade code of the giver) | -     |
+//! | LentHand               | helper     | helped       | -            | 0 harvest, 1 repairs, 2 firewood, 3 under one roof | - |
+//! | Quarrel                | one        | the other    | -            | topic 0..=8 **    | 1 = it made them enemies |
+//! | Reconciled             | one        | the other    | mediator     | days estranged    | -                  |
+//! | Inseparable            | child      | child        | -            | -                 | -                  |
+//! | Taught                 | elder      | child        | -            | trade code        | -                  |
+//! | Helped                 | helper     | helped       | -            | 0 fire, 1 illness, 2 shortage, 3 the fever | coin given |
+//! | SuitRefused            | suitor     | the sought   | who refused  | -                 | -                  |
+//! | MerchantCame           | merchant   | -            | -            | from settlement   | -                  |
+//! | KinVisit               | visitor    | host         | -            | from settlement   | days stayed        |
+//! | WordCame               | hearer     | whom it is about | carrier  | days after the fact | from settlement  |
+//! | EpidemicBegan          | carrier / -| -            | -            | from settlement / -1 | virulence 1..3  |
+//! | EpidemicEnded          | -          | -            | -            | deaths            | days it lasted     |
+//! | RoadClosed             | -          | -            | -            | where the fever was heard of | -       |
+//! | RoadReopened           | -          | -            | -            | 1 = the fever never came in | days shut |
+//! | Famine                 | -          | -            | -            | days of shortage so far | -            |
+//!
+//! \*\* Quarrel topics: 0 water, 1 a field boundary, 2 a debt, 3 straying animals,
+//! 4 gossip, 5 trade, 6 the running of a shared house, 7 an inheritance, 8 the terms of a wedding.
+//!
+//! M1b also fills: `Recovered.third` (the healer who tended), `FinishedApprenticeship.third`
+//! (the master) and `.b` (1 = they parted on bad terms), `Inherited.third` (the elder
+//! child passed over, reason `Favour`), `TakenIn.third` (the dead parent whose friend
+//! the guardian was, reason `Friendship`; or the child whose house an old parent
+//! avoided), `Moved`/`Left` with reason `Feud` (`third` = whom they could not live
+//! beside), `WeddingCalledOff` with reason `Feud` (actor = whose house broke it off,
+//! patient = the other, third = the head who broke it).
 //!
 //! \* Married residence code: 0 = new household, 1 = wife joined the husband's
 //! house, 2 = husband joined the wife's house.
@@ -89,10 +117,27 @@ pub enum EventKind {
     Hail,
     Fire,
     Cleared,
+    Visited,
+    Gift,
+    LentHand,
+    Quarrel,
+    Reconciled,
+    Inseparable,
+    Taught,
+    Helped,
+    SuitRefused,
+    MerchantCame,
+    KinVisit,
+    WordCame,
+    EpidemicBegan,
+    EpidemicEnded,
+    RoadClosed,
+    RoadReopened,
+    Famine,
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 38] = [
+    pub const ALL: [EventKind; 55] = [
         EventKind::Founder,
         EventKind::SettlementFounded,
         EventKind::Conceived,
@@ -131,7 +176,50 @@ impl EventKind {
         EventKind::Hail,
         EventKind::Fire,
         EventKind::Cleared,
+        EventKind::Visited,
+        EventKind::Gift,
+        EventKind::LentHand,
+        EventKind::Quarrel,
+        EventKind::Reconciled,
+        EventKind::Inseparable,
+        EventKind::Taught,
+        EventKind::Helped,
+        EventKind::SuitRefused,
+        EventKind::MerchantCame,
+        EventKind::KinVisit,
+        EventKind::WordCame,
+        EventKind::EpidemicBegan,
+        EventKind::EpidemicEnded,
+        EventKind::RoadClosed,
+        EventKind::RoadReopened,
+        EventKind::Famine,
     ];
+
+    /// The kinds M1b added (ties, carriers, the fever, famine).
+    pub const NEW_IN_M1B: [EventKind; 17] = [
+        EventKind::Visited,
+        EventKind::Gift,
+        EventKind::LentHand,
+        EventKind::Quarrel,
+        EventKind::Reconciled,
+        EventKind::Inseparable,
+        EventKind::Taught,
+        EventKind::Helped,
+        EventKind::SuitRefused,
+        EventKind::MerchantCame,
+        EventKind::KinVisit,
+        EventKind::WordCame,
+        EventKind::EpidemicBegan,
+        EventKind::EpidemicEnded,
+        EventKind::RoadClosed,
+        EventKind::RoadReopened,
+        EventKind::Famine,
+    ];
+
+    #[inline]
+    pub fn code(self) -> u8 {
+        self as u8
+    }
 
     /// Weather and harvest kinds: everyone in the region lives through their own.
     pub fn is_weather(self) -> bool {
@@ -163,6 +251,43 @@ pub enum Reason {
     Weather,
     Death,
     Relief,
+    /// Because of a friendship (M1b).
+    Friendship,
+    /// Because of bad blood between people or houses.
+    Feud,
+    /// The travelling fever.
+    Plague,
+    /// By the regard in which one person held another.
+    Favour,
+}
+
+impl Reason {
+    pub const ALL: [Reason; 24] = [
+        Reason::None,
+        Reason::OldAge,
+        Reason::Illness,
+        Reason::Hunger,
+        Reason::Cold,
+        Reason::Accident,
+        Reason::Childbirth,
+        Reason::Love,
+        Reason::Arranged,
+        Reason::Marriage,
+        Reason::Crowding,
+        Reason::Shortage,
+        Reason::Work,
+        Reason::Kin,
+        Reason::Inheritance,
+        Reason::Custom,
+        Reason::Chance,
+        Reason::Weather,
+        Reason::Death,
+        Reason::Relief,
+        Reason::Friendship,
+        Reason::Feud,
+        Reason::Plague,
+        Reason::Favour,
+    ];
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -184,52 +309,39 @@ pub struct Event {
     pub b: i32,
     /// Earlier events that caused this one (`NONE` if none).
     pub causes: [EventId; 2],
-    /// Stays empty in M1a; M1b fills and uses it.
+    /// Who saw it besides those taking part (at most `mind::MAX_WITNESSES`;
+    /// filled by `World::commit` for the kinds that happen in the open).
     pub witnesses: Vec<PersonId>,
 }
 
-/// Compact on-disk form: one JSON array per event.
-type EventRow = (
-    EventId,
-    Day,
-    EventKind,
-    u8,
-    u8,
-    Reason,
-    SettleId,
-    PersonId,
-    PersonId,
-    PersonId,
-    i32,
-    i32,
-    EventId,
-    EventId,
-    Vec<PersonId>,
-);
+/// Compact on-disk form: one JSON array per event. The id is not written (it
+/// is the position in the log; `EventLog::rebuild_indexes` restores it), kind
+/// and reason are written as their codes.
+type EventRow = (Day, u8, u8, u8, u8, SettleId, PersonId, PersonId, PersonId, i32, i32, EventId, EventId, Vec<PersonId>);
 
 impl From<Event> for EventRow {
     fn from(e: Event) -> EventRow {
-        (e.id, e.day, e.kind, e.sig, e.slot, e.reason, e.place, e.actor, e.patient, e.third, e.a, e.b, e.causes[0], e.causes[1], e.witnesses)
+        (e.day, e.kind as u8, e.sig, e.slot, e.reason as u8, e.place, e.actor, e.patient, e.third, e.a, e.b, e.causes[0], e.causes[1], e.witnesses)
     }
 }
 
 impl From<EventRow> for Event {
     fn from(r: EventRow) -> Event {
         Event {
-            id: r.0,
-            day: r.1,
-            kind: r.2,
-            sig: r.3,
-            slot: r.4,
-            reason: r.5,
-            place: r.6,
-            actor: r.7,
-            patient: r.8,
-            third: r.9,
-            a: r.10,
-            b: r.11,
-            causes: [r.12, r.13],
-            witnesses: r.14,
+            id: EventId::NONE,
+            day: r.0,
+            kind: EventKind::ALL[(r.1 as usize).min(EventKind::ALL.len() - 1)],
+            sig: r.2,
+            slot: r.3,
+            reason: Reason::ALL[(r.4 as usize).min(Reason::ALL.len() - 1)],
+            place: r.5,
+            actor: r.6,
+            patient: r.7,
+            third: r.8,
+            a: r.9,
+            b: r.10,
+            causes: [r.11, r.12],
+            witnesses: r.13,
         }
     }
 }
@@ -358,7 +470,10 @@ impl EventLog {
     pub fn rebuild_indexes(&mut self, settlements: usize) {
         self.by_place = vec![Vec::new(); settlements];
         self.notable.clear();
-        let events = std::mem::take(&mut self.events);
+        let mut events = std::mem::take(&mut self.events);
+        for (i, ev) in events.iter_mut().enumerate() {
+            ev.id = EventId::from_ix(i);
+        }
         for ev in &events {
             self.index(ev);
         }

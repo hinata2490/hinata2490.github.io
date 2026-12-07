@@ -94,10 +94,12 @@ pub enum DeathCause {
     Drowning,
     Fall,
     Mishap,
+    /// The travelling fever (M1b).
+    Plague,
 }
 
 impl DeathCause {
-    pub const ALL: [DeathCause; 8] = [
+    pub const ALL: [DeathCause; 9] = [
         DeathCause::OldAge,
         DeathCause::Illness,
         DeathCause::Childbirth,
@@ -106,6 +108,7 @@ impl DeathCause {
         DeathCause::Drowning,
         DeathCause::Fall,
         DeathCause::Mishap,
+        DeathCause::Plague,
     ];
     pub fn code(self) -> i32 {
         self as i32
@@ -178,6 +181,225 @@ pub struct Pregnancy {
     pub conceived: EventId,
 }
 
+/// Why one person thinks of another as they do. Every opinion modifier
+/// carries one of these, a value, the day and the event that caused it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Why {
+    /// Grew up inseparable.
+    Playmate,
+    /// The holder learned a craft under the other, and was treated well.
+    GoodMaster,
+    /// ...or harshly.
+    HarshMaster,
+    /// The holder's apprentice (the value says how it went).
+    Pupil,
+    /// The other helped the holder's house in fire, illness, shortage or the fever.
+    Helped,
+    /// The holder saw the other do right by someone.
+    Admired,
+    /// The other was named heir over the holder.
+    PassedOver,
+    /// A broken betrothal between the two houses.
+    Jilted,
+    /// Rivals in a trade the place cannot feed twice.
+    Rival,
+    InLawFriction,
+    InLawWarmth,
+    /// Mourned the same dead together.
+    Mourned,
+    /// The other, a healer, saw the holder through an illness.
+    Healed,
+    Quarrel,
+    Reconciled,
+    /// The other is dead and missed (the survivor's side of a tie).
+    Grief,
+    /// Small kindnesses: visits, gifts of food, a hand lent.
+    Kindness,
+    /// An old hand teaching a neighbour's child (held by both).
+    Mentor,
+    /// The other refused consent to a match the holder wanted.
+    Refused,
+    /// The other took the holder in as an orphan.
+    TookIn,
+}
+
+impl Why {
+    pub const ALL: [Why; 20] = [
+        Why::Playmate,
+        Why::GoodMaster,
+        Why::HarshMaster,
+        Why::Pupil,
+        Why::Helped,
+        Why::Admired,
+        Why::PassedOver,
+        Why::Jilted,
+        Why::Rival,
+        Why::InLawFriction,
+        Why::InLawWarmth,
+        Why::Mourned,
+        Why::Healed,
+        Why::Quarrel,
+        Why::Reconciled,
+        Why::Grief,
+        Why::Kindness,
+        Why::Mentor,
+        Why::Refused,
+        Why::TookIn,
+    ];
+}
+
+/// One reason-carrying piece of an opinion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "ModRow", into = "ModRow")]
+pub struct Mod {
+    pub why: Why,
+    pub v: i8,
+    pub day: Day,
+    pub ev: EventId,
+}
+
+type ModRow = (Why, i8, Day, EventId);
+
+impl From<Mod> for ModRow {
+    fn from(m: Mod) -> ModRow {
+        (m.why, m.v, m.day, m.ev)
+    }
+}
+
+impl From<ModRow> for Mod {
+    fn from(r: ModRow) -> Mod {
+        Mod { why: r.0, v: r.1, day: r.2, ev: r.3 }
+    }
+}
+
+/// What one person holds toward another: a short list of modifiers. The
+/// opinion is their sum on top of a kin / household baseline (`mind::opinion`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "TieRow", into = "TieRow")]
+pub struct Tie {
+    pub who: PersonId,
+    pub mods: Vec<Mod>,
+}
+
+type TieRow = (PersonId, Vec<Mod>);
+
+impl From<Tie> for TieRow {
+    fn from(t: Tie) -> TieRow {
+        (t.who, t.mods)
+    }
+}
+
+impl From<TieRow> for Tie {
+    fn from(r: TieRow) -> Tie {
+        Tie { who: r.0, mods: r.1 }
+    }
+}
+
+/// Something a person knows that their settlement at large does not (yet):
+/// word of kin that a named carrier brought.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "BeliefRow", into = "BeliefRow")]
+pub struct Belief {
+    pub event: EventId,
+    pub learned: Day,
+    pub via: PersonId,
+}
+
+type BeliefRow = (EventId, Day, PersonId);
+
+impl From<Belief> for BeliefRow {
+    fn from(b: Belief) -> BeliefRow {
+        (b.event, b.learned, b.via)
+    }
+}
+
+impl From<BeliefRow> for Belief {
+    fn from(r: BeliefRow) -> Belief {
+        Belief { event: r.0, learned: r.1, via: r.2 }
+    }
+}
+
+/// How far a story has drifted from those who saw it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Stage {
+    /// People who lived through it are still telling it.
+    Living,
+    /// Told at second hand: a generation on, or two roads away.
+    Hearsay,
+    /// Nobody alive saw it.
+    Legend,
+}
+
+/// The motivated ways a story changes in the retelling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum VarOp {
+    None,
+    /// A number (an age, a count) has grown or shrunk.
+    NumberDrift,
+    /// The cause has been swapped for a likelier-sounding one.
+    CauseSwap,
+    /// The deed is told of someone better known or closer to hand.
+    WhoSwap,
+    /// A story from elsewhere is told as having happened here.
+    PlaceLocal,
+    /// A moral has been attached.
+    Moralized,
+}
+
+impl VarOp {
+    pub const ALL: [VarOp; 6] = [VarOp::None, VarOp::NumberDrift, VarOp::CauseSwap, VarOp::WhoSwap, VarOp::PlaceLocal, VarOp::Moralized];
+}
+
+/// A variant is data: which operator, and the value it put in place of the
+/// truth (`n`: the drifted number, the swapped cause code, the local
+/// settlement id or the moral's index; `who`: the substituted person).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Variant {
+    pub op: VarOp,
+    pub n: i32,
+    pub who: PersonId,
+}
+
+impl Variant {
+    pub const TRUE: Variant = Variant { op: VarOp::None, n: 0, who: PersonId::NONE };
+}
+
+/// One story a settlement tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "LoreRow", into = "LoreRow")]
+pub struct Lore {
+    pub event: EventId,
+    pub var: Variant,
+    pub strength: u8,
+    pub stage: Stage,
+    pub learned: Day,
+    /// Who brought it (`NONE`: it happened here).
+    pub via: PersonId,
+    /// Where the carrier came from (`NONE`: it happened here).
+    pub from: SettleId,
+    pub hops: u8,
+    /// Years since the same kind of thing last happened where it happened (255: never before).
+    pub rarity: u8,
+}
+
+type LoreRow = (EventId, VarOp, i32, PersonId, u8, Stage, Day, PersonId, SettleId, u8, u8);
+
+impl From<Lore> for LoreRow {
+    fn from(l: Lore) -> LoreRow {
+        (l.event, l.var.op, l.var.n, l.var.who, l.strength, l.stage, l.learned, l.via, l.from, l.hops, l.rarity)
+    }
+}
+
+impl From<LoreRow> for Lore {
+    fn from(r: LoreRow) -> Lore {
+        Lore { event: r.0, var: Variant { op: r.1, n: r.2, who: r.3 }, strength: r.4, stage: r.5, learned: r.6, via: r.7, from: r.8, hops: r.9, rarity: r.10 }
+    }
+}
+
+fn id_is_none(p: &PersonId) -> bool {
+    p.is_none()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Person {
     pub id: PersonId,
@@ -221,6 +443,18 @@ pub struct Person {
     pub last_birth: Day,
     /// This person's trace: ids of the events they took part in, ascending.
     pub life: Vec<EventId>,
+    /// The spouse this person outlived (the latest one).
+    #[serde(default, skip_serializing_if = "id_is_none")]
+    pub late_spouse: PersonId,
+    /// A by-name people use to tell this person from a namesake (`川べりの`), or empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub byname: String,
+    /// Ties to other people, each with its reasons (at most `mind::MAX_TIES`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ties: Vec<Tie>,
+    /// Word of kin elsewhere, not yet common knowledge at home (a few, newest last).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beliefs: Vec<Belief>,
 }
 
 impl Person {
@@ -346,6 +580,20 @@ pub struct Settlement {
     pub year_deaths: i32,
     pub year_marriages: i32,
     pub history: Vec<YearRow>,
+    /// What this place tells: its own notable past and what carriers brought.
+    pub lore: Vec<Lore>,
+    /// Day each kind of thing last happened here (index: `lore::kind_slot`), for rarity.
+    pub last_kind: Vec<Day>,
+    /// The fever is in the place until this day (`plague_event` began it).
+    pub plague_until: Day,
+    pub plague_event: EventId,
+    /// Those who lived through the last fever keep it out until this day.
+    pub plague_immune_until: Day,
+    /// The roads are shut against the fever until this day.
+    pub closed_until: Day,
+    pub closed_event: EventId,
+    /// The `Famine` event of the present shortage (`NONE` otherwise).
+    pub famine_event: EventId,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -402,4 +650,18 @@ pub enum Scheduled {
     WeatherShows(SettleId),
     WinterBites(SettleId),
     Fire(SettleId),
+    /// A carrier from the first settlement reaches the second (kind: 0 merchant's round, 1 errand to market).
+    TripOut(SettleId, SettleId, u8),
+    /// A carrier comes home (carrier, home, where from).
+    TripBack(PersonId, SettleId, SettleId),
+    /// Someone of this settlement sets out to see kin elsewhere.
+    KinVisit(SettleId),
+    /// The visitor reaches the host.
+    VisitArrives(PersonId, PersonId),
+    /// The fever arrives from beyond the map.
+    Outbreak(SettleId),
+    EpidemicEnds(SettleId),
+    RoadReopens(SettleId),
+    /// The two houses of a betrothed pair fall out over the wedding.
+    Dispute(PersonId, PersonId),
 }

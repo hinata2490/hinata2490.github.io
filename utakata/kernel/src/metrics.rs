@@ -49,6 +49,25 @@ pub fn check_invariants_since(w: &World, since_event: usize) -> Vec<String> {
                 }
             }
         }
+        // no two living people of one place answer to the same name
+        let mut called: Vec<(&str, &str, PersonId)> = st.residents.iter().map(|&r| (w.p(r).given.as_str(), w.p(r).byname.as_str(), r)).collect();
+        called.sort();
+        for pair in called.windows(2) {
+            if pair[0].0 == pair[1].0 && pair[0].1 == pair[1].1 {
+                bad.push(format!("{} and {} of settlement {} are both called {}{}", pair[0].2 .0, pair[1].2 .0, st.id.0, pair[0].1, pair[0].0));
+            }
+        }
+        // lore points at real events, and only foreign entries have a source
+        for l in &st.lore {
+            match w.log.get(l.event) {
+                None => bad.push(format!("settlement {} tells of a missing event", st.id.0)),
+                Some(e) => {
+                    if l.learned < e.day || (l.from.is_none() && e.place != st.id) || l.from == st.id {
+                        bad.push(format!("settlement {} holds an impossible lore entry for event {}", st.id.0, e.id.0));
+                    }
+                }
+            }
+        }
         if held > st.plots_total as i32 {
             bad.push(format!("settlement {} households hold {} plots of {}", st.id.0, held, st.plots_total));
         }
@@ -210,8 +229,8 @@ pub struct Metrics {
     pub notable_per_1000_x10: i32,
     /// Settlements that began the window with >= 100 people and are now empty.
     pub extinct: i32,
-    /// Deaths by cause in the window: old age, illness, childbirth, hunger, cold, drowning, fall, mishap.
-    pub death_causes: [i32; 8],
+    /// Deaths by cause in the window: old age, illness, childbirth, hunger, cold, drowning, fall, mishap, the fever.
+    pub death_causes: [i32; 9],
     /// Households by wealth class now: poor, modest, comfortable, rich.
     pub wealth_classes: [i32; 4],
 }
@@ -391,7 +410,7 @@ fn hundredths(v: i32) -> String {
 /// A readable one-screen report.
 pub fn report(m: &Metrics) -> String {
     format!(
-        "years {} | pop start {} end {} min {} max {} | births {} deaths {} arrived {} left {}\n  child deaths <10: {}% | e15: {} | oldest {} | ever-married@40: {}% | fertility: {} | hh size: {}\n  first marriage f {} m {} | shortages {} ({}/settlement-century) | notable/1000/yr: {} | extinct {}\n  death causes [old,ill,birth,hunger,cold,drown,fall,mishap] {:?} | wealth classes {:?}",
+        "years {} | pop start {} end {} min {} max {} | births {} deaths {} arrived {} left {}\n  child deaths <10: {}% | e15: {} | oldest {} | ever-married@40: {}% | fertility: {} | hh size: {}\n  first marriage f {} m {} | shortages {} ({}/settlement-century) | notable/1000/yr: {} | extinct {}\n  death causes [old,ill,birth,hunger,cold,drown,fall,mishap,fever] {:?} | wealth classes {:?}",
         m.years,
         m.pop_start,
         m.pop_end,

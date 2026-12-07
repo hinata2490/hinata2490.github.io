@@ -131,7 +131,11 @@ fn scenes_are_rich_and_clean() {
     let mut w = world().clone();
     let n = w.settlements.len();
     let mut rich = vec![0u32; n];
-    let days = 120;
+    let mut items = vec![0u32; n];
+    let mut real_lines = vec![0u32; n];
+    let mut all_lines = vec![0u32; n];
+    // a whole year, every day, every settlement
+    let days = 360;
     for _ in 0..days {
         w.step(1);
         let before = w.log.len();
@@ -143,6 +147,11 @@ fn scenes_are_rich_and_clean() {
             for item in sc.today.iter().chain(&sc.ongoing).chain(&sc.recent).chain(&sc.heard) {
                 check_text(&item.text, item.kind);
             }
+            for item in &sc.heard {
+                // what is heard from elsewhere came with somebody, from somewhere
+                let via = item.via.as_ref().expect("heard items name their carrier");
+                assert!(via.from.id as usize != s && item.stage.is_some(), "{}", item.text);
+            }
             for c in &sc.upcoming {
                 check_text(&c.text, c.kind);
                 assert!(c.in_days >= 1 && c.in_days <= 10);
@@ -151,6 +160,24 @@ fn scenes_are_rich_and_clean() {
                 check_text(&p.line, "person line");
                 let x = w.p(PersonId(p.id));
                 assert!(x.present() && x.home == SettleId(s as u16) && x.health.is_up(), "{} cannot be seen about", p.name);
+                assert!(["state", "event", "tie", "routine"].contains(&p.kind));
+                match p.kind {
+                    // a line about a dealing of the last days stands on a logged event this person took part in
+                    "event" => {
+                        let ev = w.log.get(EventId(p.event.unwrap())).unwrap();
+                        assert!(ev.people().any(|q| q.0 == p.id) && ev.day < w.day && w.day - ev.day <= 30, "{}", p.line);
+                    }
+                    // a line about a standing tie stands on a tie this person holds
+                    "tie" => {
+                        let other = PersonId(p.with.as_ref().unwrap().id);
+                        assert!(x.ties.iter().any(|t| t.who == other), "{}: no tie behind {:?}", p.name, p.line);
+                    }
+                    _ => {}
+                }
+                all_lines[s] += 1;
+                if p.kind != "routine" {
+                    real_lines[s] += 1;
+                }
             }
             assert!(sc.people.len() >= 4, "{}: only {} people about", sc.name, sc.people.len());
             // today's items are log events of today, here
@@ -158,25 +185,37 @@ fn scenes_are_rich_and_clean() {
                 let ev = w.log.get(EventId(item.event.unwrap())).unwrap();
                 assert!(ev.day == w.day);
             }
+            items[s] += sc.notable_count as u32;
             if sc.notable_count >= 5 {
                 rich[s] += 1;
             }
         }
         assert_eq!(before, w.log.len(), "looking must not create events");
     }
-    // spec target: a village of about 200 has at least 5 non-routine items most days
-    let mut villages = 0;
-    let mut share = 0;
+    // spec targets (A5): a hamlet of about 100 has at least 5 non-routine
+    // items on most days; a village of 250 clearly more than before M1b
+    // (measured then: 5 or more on about 70% of days, about 6 a day);
+    // and the people seen about are mostly doing something real.
+    let (mut hamlets, mut villages, mut towns) = (0, 0, 0);
     for s in 0..n {
         let pop = w.settlements[s].residents.len();
-        println!("{} (pop {}): {} of {} days with >= 5 items", narrate::settle_name(&w.settlements[s]), pop, rich[s], days);
-        if pop >= 180 {
+        let share = rich[s] * 100 / days;
+        let per_day_x10 = items[s] * 10 / days;
+        let real = real_lines[s] * 100 / all_lines[s].max(1);
+        println!("{} (pop {}): {} of {} days with >= 5 items; {}.{} items a day; {}% of people lines are not routine", narrate::settle_name(&w.settlements[s]), pop, rich[s], days, per_day_x10 / 10, per_day_x10 % 10, real);
+        if (60..160).contains(&pop) {
+            hamlets += 1;
+            assert!(share >= 75, "{}: a hamlet with 5 or more items on only {share}% of days", w.settlements[s].name);
+        } else if (200..400).contains(&pop) {
             villages += 1;
-            share += rich[s] * 100 / days;
-            assert!(rich[s] * 100 / days >= 35, "{} is too quiet", w.settlements[s].name);
+            assert!(share >= 95 && per_day_x10 >= 90, "{}: a village with {share}% rich days and {per_day_x10} items per ten days", w.settlements[s].name);
+        } else if pop >= 500 {
+            towns += 1;
+            assert!(share >= 99 && per_day_x10 >= 180, "{}: a town with {share}% rich days and {per_day_x10} items per ten days", w.settlements[s].name);
         }
+        assert!(real >= 50, "{}: only {real}% of the people seen about are doing something real", w.settlements[s].name);
     }
-    assert!(villages > 0 && share / villages >= 60, "villages of 180+ have >= 5 items on only {}% of days", share / villages.max(1));
+    assert!(hamlets > 0 && villages > 0 && towns > 0, "the world should hold all three sizes ({hamlets}, {villages}, {towns})");
 }
 
 #[test]
@@ -219,28 +258,43 @@ fn the_calendar_keeps_its_promises() {
 }
 
 #[test]
-fn news_travels_on_foot() {
+fn news_travels_with_carriers() {
     let w = world();
-    let here = w.player.loc;
-    let (from, to) = (w.day - 360, w.day);
-    let news = scene::news_between(w, here, from, to);
-    assert!(news.len() > 50);
     let mut far = 0;
-    for x in &news {
-        check_text(&x.text, "news");
-        assert!(x.heard > from && x.heard <= to);
-        if x.local {
-            assert!(x.heard == x.day && x.sig >= 1);
-        } else {
+    let mut named = 0;
+    for s in 0..w.settlements.len() {
+        let here = SettleId(s as u16);
+        let (from, to) = (w.day - 360, w.day);
+        let news = scene::news_between(w, here, from, to);
+        for x in &news {
+            check_text(&x.text, "news");
+            assert!(x.heard > from && x.heard <= to);
+            if x.local {
+                assert!(x.heard == x.day && x.sig >= 1 && x.via.is_none());
+                continue;
+            }
             far += 1;
-            let lag = w.travel_days[here.ix()][x.place as usize] as i32;
-            assert!(lag >= 1 && x.heard == x.day + lag && x.sig >= 3, "news from {} heard after {} days (road: {lag})", x.place, x.heard - x.day);
+            // news comes from another place, no faster than the road allows, and somebody brought it
+            let via = x.via.as_ref().expect("news from elsewhere names who brought it");
+            assert!(x.place as usize != s && x.place >= 0);
+            let road = w.travel_days[s][x.place as usize] as i32;
+            assert!(x.heard - x.day >= road.max(1), "news from {} heard after {} days (the road takes {road})", x.place, x.heard - x.day);
+            assert!(x.sig >= 3 && x.stage.is_some());
+            assert!(via.from.id as usize != s);
+            if let Some(c) = &via.person {
+                named += 1;
+                let carrier = w.p(PersonId(c.id));
+                assert!(carrier.born < x.heard, "{} carried news before being born", c.name);
+                // the text names the carrier
+                assert!(x.text.contains(&carrier.given), "{} is not named in {:?}", c.name, x.text);
+            }
         }
+        // nothing that has not had time to arrive
+        let fresh = scene::news_between(w, here, to - 1, to);
+        assert!(fresh.iter().all(|x| x.local || x.day < to));
     }
-    assert!(far > 0, "a year without any news from elsewhere");
-    // nothing that has not had time to arrive
-    let fresh = scene::news_between(w, here, to - 1, to);
-    assert!(fresh.iter().all(|x| x.local || x.day < to));
+    println!("news from elsewhere in the last year, all settlements: {far} ({named} with a named carrier)");
+    assert!(far >= 20 && named * 10 >= far * 9, "{far} far news, {named} with a named carrier");
 }
 
 #[test]
@@ -339,6 +393,8 @@ fn content_lint() {
         ("world.rs", include_str!("../src/world.rs")),
         ("metrics.rs", include_str!("../src/metrics.rs")),
         ("time.rs", include_str!("../src/time.rs")),
+        ("mind.rs", include_str!("../src/mind.rs")),
+        ("lore.rs", include_str!("../src/lore.rs")),
     ];
     for (name, text) in sources {
         if let Some(f) = find_forbidden(text) {

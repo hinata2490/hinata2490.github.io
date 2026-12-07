@@ -10,6 +10,8 @@
 
 use crate::events::*;
 use crate::ids::*;
+use crate::lore;
+use crate::mind;
 use crate::model::*;
 use crate::purposes as P;
 use crate::rng::Rng;
@@ -282,8 +284,11 @@ pub fn full_name(w: &World, p: PersonId) -> String {
     format!("{}・{}", x.given, w.house_name(x.house))
 }
 
-fn given(w: &World, p: PersonId) -> &str {
-    &w.p(p).given
+/// The name people call someone by: the given name, with the by-name that
+/// tells them from a namesake where they have one (川べりのラダン).
+pub fn given(w: &World, p: PersonId) -> String {
+    let x = w.p(p);
+    format!("{}{}", x.byname, x.given)
 }
 
 /// (stage, trade) of a person as of `day`, read from their life trace.
@@ -449,19 +454,26 @@ pub fn person_ref(w: &World, id: PersonId, style: RefStyle, day: Day) -> String 
     if id.is_none() {
         return "名も知れぬ人".to_string();
     }
+    if id == lore::UNKNOWN_TRAVELLER || id.ix() >= w.persons.len() {
+        return "旅の者".to_string();
+    }
     let p = w.p(id);
     let dead = p.died.map_or(false, |d| d < day);
     let late = if dead { "亡き" } else { "" };
+    let name = given(w, id);
     match style {
         RefStyle::Full => format!("{late}{}", full_name(w, id)),
-        RefStyle::Given => format!("{late}{}", p.given),
+        RefStyle::Given => format!("{late}{name}"),
         RefStyle::KinOf(of) => match kin_label(w, of, id) {
             Some(k) => format!("{late}{k}{}", p.given),
             None => person_ref(w, id, RefStyle::Trade, day),
         },
         RefStyle::Trade => {
             if dead {
-                return format!("亡き{}", p.given);
+                return format!("亡き{name}");
+            }
+            if !p.byname.is_empty() {
+                return name; // the by-name already says which one
             }
             let (occ, trade) = work_at(w, id, day);
             match occ {
@@ -470,7 +482,7 @@ pub fn person_ref(w: &World, id: PersonId, style: RefStyle, day: Day) -> String 
                     if parent.is_some() {
                         format!("{}の{}{}", given(w, parent), son_daughter(p.sex), p.given)
                     } else {
-                        p.given.clone()
+                        name
                     }
                 }
                 Occupation::Apprentice => format!("{}見習いの{}", occ_name(trade, p.sex), p.given),
@@ -504,6 +516,131 @@ fn cause_word(c: DeathCause) -> &'static str {
         DeathCause::Drowning => "水の事故で",
         DeathCause::Fall => "転落の事故で",
         DeathCause::Mishap => "不慮の事故で",
+        DeathCause::Plague => "流行り病で",
+    }
+}
+
+/// What a quarrel was about, for 「…のことで」.
+pub fn quarrel_topic(topic: i32) -> &'static str {
+    match topic {
+        0 => "井戸の水汲みの順番",
+        1 => "畑の境",
+        2 => "貸した麦の返し",
+        3 => "畑を荒らした家畜",
+        4 => "陰口",
+        5 => "客の取り合い",
+        6 => "家の切り盛り",
+        7 => "親の遺したものの分け方",
+        _ => "祝言の支度",
+    }
+}
+
+/// Something a person of this trade has to give, by season.
+pub fn gift_word(trade: Occupation, day: Day, v: u32) -> &'static str {
+    use Occupation::*;
+    let season = season_of(day);
+    match trade {
+        Farmer => match season {
+            Season::Spring => "摘みたての若菜",
+            Season::Summer => "もぎたての瓜",
+            Season::Autumn => "新麦の粉",
+            Season::Winter => "干した豆",
+        },
+        Herder => ["羊の乳で作った乾酪", "刈ったばかりの羊毛"][v as usize % 2],
+        Hunter => ["兎の肉", "鹿の干し肉"][v as usize % 2],
+        Fisher => ["朝のうちに揚がった魚", "干し魚"][v as usize % 2],
+        Woodcutter => "薪をひと束",
+        Miller => "挽きたての粉",
+        Smith => "研ぎ直した鎌",
+        Carpenter => ["手製の腰掛け", "木の匙"][v as usize % 2],
+        Weaver => "手織りの布",
+        Brewer => "麦酒をひと瓶",
+        Merchant => "町で仕入れた塩",
+        Healer => "煎じ薬にする草",
+        ShrineKeeper => "祠の供え物のお下がり",
+        _ => match season {
+            Season::Spring => "蜂蜜の小壺",
+            Season::Summer => "森の木苺",
+            Season::Autumn => "拾い集めた木の実",
+            Season::Winter => "焼きたてのパン",
+        },
+    }
+}
+
+/// How a quarrel is told, by its topic.
+fn quarrel_text(w: &World, ev: &Event, v: u32) -> String {
+    let day = ev.day;
+    let (a, b) = (ev.actor, ev.patient);
+    let tr = |p: PersonId| person_ref(w, p, RefStyle::Trade, day);
+    let (ta, tb) = (tr(a), tr(b));
+    let kb = person_ref(w, b, RefStyle::KinOf(a), day);
+    match (ev.a, v % 2) {
+        (0, 0) => format!("{ta}と{tb}が、井戸の水汲みの順番をめぐって言い争った"),
+        (0, _) => format!("用水の引き方をめぐり、{ta}と{tb}が声を荒らげた"),
+        (1, 0) => format!("{ta}と{tb}が、畑の境の杭をめぐって言い争った"),
+        (1, _) => format!("畑の境が動いていると、{ta}が{tb}に詰め寄った"),
+        (2, 0) => format!("貸した麦が返らないと、{ta}が{tb}を責めた"),
+        (2, _) => format!("{ta}と{tb}が、貸し借りの勘定のことで揉めた"),
+        (3, _) => {
+            // whose beasts: the herder's, if one of them keeps a herd
+            let (owner, other) = if w.p(b).occupation == Occupation::Herder && w.p(a).occupation != Occupation::Herder { (tb, ta) } else { (ta, tb) };
+            if w.p(a).occupation == Occupation::Herder || w.p(b).occupation == Occupation::Herder {
+                format!("{owner}の羊が畑を荒らしたと、{other}が怒鳴り込んだ")
+            } else {
+                format!("{owner}の家の山羊が{other}の畑に入り、二人は言い争いになった")
+            }
+        }
+        (4, 0) => format!("陰口を言った言わないで、{ta}と{tb}が口論になった"),
+        (4, _) => format!("{ta}が、{tb}に悪い噂を立てられたと腹を立てた"),
+        (5, 0) => format!("同じ{}どうしの{}と{}が、客の取り合いで言い争った", occ_name(w.p(a).occupation, w.p(a).sex), given(w, a), given(w, b)),
+        (5, _) => format!("安値で仕事を取ったと、{ta}が{tb}をなじった"),
+        (6, 0) => format!("{ta}と{kb}が、家の切り盛りのことで言い合いになった"),
+        (6, _) => format!("台所のことで、{ta}と{kb}のあいだに角が立った"),
+        (7, _) => format!("親の遺したものの分け方をめぐり、{ta}と{kb}が言い争った"),
+        (_, 0) => format!("祝言の支度をめぐって、{ta}と{tb}が言い争った"),
+        _ => format!("子らの祝言を前に、{ta}と{tb}が持たせる品のことで揉めた"),
+    }
+}
+
+/// Where a person lived on `day` (their home may have changed since).
+pub fn home_on(w: &World, p: PersonId, day: Day) -> SettleId {
+    let mut home = w.p(p).home;
+    for &e in w.p(p).life.iter().rev() {
+        let x = &w.log.events[e.ix()];
+        if x.day <= day {
+            break;
+        }
+        if x.actor == p && matches!(x.kind, EventKind::Moved | EventKind::TakenIn) && x.a >= 0 {
+            home = SettleId(x.a as u16);
+        }
+    }
+    home
+}
+
+/// The one who brought a piece of news to `here` from `from`, as people
+/// introduce them: 「ダルグラドの町から来た商人のヤナニカ」.
+pub fn carrier_ref(w: &World, c: PersonId, from: SettleId, here: SettleId, day: Day) -> String {
+    let f = sname(w, from);
+    if c.is_none() || c == lore::UNKNOWN_TRAVELLER {
+        return format!("{f}から来た旅の者");
+    }
+    let name = given(w, c);
+    let (occ, _) = work_at(w, c, day);
+    let merchant = occ == Occupation::Merchant;
+    let lives_here = home_on(w, c, day) == here;
+    let moved_in = w.p(c).life.iter().rev().map(|&e| &w.log.events[e.ix()]).take_while(|e| e.day >= day).any(|e| e.day == day && e.actor == c && e.kind == EventKind::Moved && e.place == here);
+    if moved_in {
+        format!("{f}から移ってきた{name}")
+    } else if lives_here && merchant {
+        format!("{f}での商いから戻った{name}")
+    } else if lives_here && from.is_some() && from.ix() < w.settlements.len() && w.s(from).kind == SettleKind::Town {
+        format!("{f}の市から戻った{name}")
+    } else if lives_here {
+        format!("{f}へ出かけていた{name}")
+    } else if merchant {
+        format!("{f}から来た商人の{name}")
+    } else {
+        format!("{f}から身内を訪ねてきた{name}")
     }
 }
 
@@ -593,6 +730,8 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
         FellIll => {
             let who = tr(a);
             match (ev.reason, ev.a) {
+                (Reason::Plague, 3) => format!("{at}{who}が流行り病の高い熱に倒れた。"),
+                (Reason::Plague, _) => [format!("{at}{who}も流行り病で床に就いた。"), format!("{at}{who}が流行り病にかかった。")][v(2) as usize].clone(),
                 (Reason::Hunger, _) => format!("{at}乏しい食事がたたり、{who}が倒れた。"),
                 (Reason::Cold, _) => format!("{at}厳しい寒さがこたえ、{who}が寝込んだ。"),
                 (_, 1) => [format!("{at}{who}が熱を出して寝込んだ。"), format!("{at}{who}が風邪をこじらせて床に就いた。")][v(2) as usize].clone(),
@@ -602,7 +741,18 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
         }
         Recovered => {
             let who = tr(a);
-            if ev.a == 1 {
+            if th.is_some() {
+                let healer = tr(th);
+                if ev.a == 1 {
+                    format!("{at}{healer}の手当てで{who}は一命を取りとめたが、体はすっかり弱った。")
+                } else if v(2) == 0 {
+                    format!("{at}{healer}が{}のあいだ通って看た{who}の病が、ようやく癒えた。", span_text(ev.b))
+                } else {
+                    format!("{at}{who}が{}ぶりに床を上げた。{healer}の薬が効いたという。", span_text(ev.b))
+                }
+            } else if ev.reason == Reason::Plague {
+                format!("{at}流行り病に倒れていた{who}が、{}で持ち直した。", span_text(ev.b))
+            } else if ev.a == 1 {
                 format!("{at}{who}は一命を取りとめたが、体はすっかり弱った。")
             } else if v(2) == 0 {
                 format!("{at}{who}の病が癒え、{}ぶりに床を上げた。", span_text(ev.b))
@@ -658,21 +808,26 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
         FinishedApprenticeship => {
             let p = w.p(a);
             let tname = occ_name(Occupation::from_code(ev.a), p.sex);
+            let kin_master = th.is_some() && (p.mother == th || p.father == th);
             if ev.reason == Reason::Work {
-                format!("{tname}のいなくなった{pl}で、見習いの{}が跡を引き受けた。", p.given)
+                format!("{tname}のいなくなった{pl}で、見習いの{}が跡を引き受けた。", gv(a))
+            } else if th.is_some() && !kin_master && ev.b == 1 {
+                format!("{at}{}は年季が明けて{tname}になったが、師の{}とは最後まで反りが合わず、礼もそこそこに別れた。", gv(a), gv(th))
+            } else if th.is_some() && !kin_master {
+                [format!("{at}{}は{}のもとでの年季が明け、一人前の{tname}になった。", gv(a), tr(th)), format!("{at}{}が{}を一人前の{tname}に育て上げ、年季明けを祝った。", tr(th), gv(a))][v(2) as usize].clone()
             } else {
-                format!("{at}{}は年季が明け、一人前の{tname}になった。", p.given)
+                format!("{at}{}は年季が明け、一人前の{tname}になった。", gv(a))
             }
         }
         Retired => {
             let p = w.p(a);
             let tname = occ_name(Occupation::from_code(ev.a), p.sex);
             if th.is_some() && Occupation::from_code(ev.a) != Occupation::Laborer {
-                format!("{at}{tname}の{}が仕事を{}に譲り、隠居した。", p.given, kin(a, th))
+                format!("{at}{tname}の{}が仕事を{}に譲り、隠居した。", gv(a), kin(a, th))
             } else if v(2) == 0 {
-                format!("{at}{tname}の{}が隠居した。", p.given)
+                format!("{at}{tname}の{}が隠居した。", gv(a))
             } else {
-                format!("{at}{}は長年の{tname}の仕事を退いた。", p.given)
+                format!("{at}{}は長年の{tname}の仕事を退いた。", gv(a))
             }
         }
         Betrothed => {
@@ -687,6 +842,12 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
                 }
             } else if ev.reason == Reason::Arranged {
                 [format!("{at}{}と{}の縁談がまとまった。祝言は{month}。", tr(a), tr(pt)), format!("{at}両家の話し合いで、{}と{}の縁組が決まった。祝言は{month}。", tr(a), tr(pt))][v(2) as usize].clone()
+            } else if cause_event(w, ev, Inseparable).is_some() {
+                [
+                    format!("{at}幼いころから一緒に育った{}と{}が言い交わし、{month}に祝言を挙げることになった。", tr(a), tr(pt)),
+                    format!("{at}幼なじみの{}と{}が、とうとう言い交わした。祝言は{month}。", tr(a), tr(pt)),
+                ][v(2) as usize]
+                    .clone()
             } else {
                 format!("{at}{}と{}が言い交わし、{month}に祝言を挙げることになった。", tr(a), tr(pt))
             }
@@ -707,6 +868,16 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
                     (_, Reason::Arranged) => format!("{at}縁談のとおり、{}と{}が祝言を挙げた。", tr(a), tr(pt)),
                     _ => format!("{at}想い合っていた{}と{}が、晴れて夫婦になった。", tr(a), tr(pt)),
                 }
+            }
+        }
+        WeddingCalledOff if ev.reason == Reason::Feud => {
+            // a: whose house broke it off, pt: the one left standing, th: the head who broke it
+            if th == a || th.is_none() {
+                format!("{at}祝言の支度をめぐる言い争いの末、{}は{}との縁組を自分から取りやめた。", tr(a), tr(pt))
+            } else if v(2) == 0 {
+                format!("{at}祝言を前に両家が支度のことで揉め、{}の{}が、{}との縁組を取りやめにした。", gv(a), person_ref(w, th, RefStyle::KinOf(a), day), tr(pt))
+            } else {
+                format!("{at}{}と{}の祝言は、両家の言い争いがもとで破談になった。取りやめを言い出したのは{}である。", tr(a), tr(pt), tr(th))
             }
         }
         WeddingCalledOff => {
@@ -745,6 +916,20 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
                 return format!("{at}{}が{how}あと、{heir}が家を預かることになった。", person_ref(w, pt, RefStyle::KinOf(a), day));
             }
             let land = if ev.b > 0 { format!("継ぎ、畑{}枚を受け継いだ", kanji(ev.b)) } else { "継いだ".to_string() };
+            if ev.reason == Reason::Favour && th.is_some() {
+                let r = rel.clone().unwrap_or_default();
+                return format!(
+                    "{at}{heir}が亡き{r}{}の跡を{land}。{}は生前、折り合いの悪かった{}を差し置いて、{}を跡取りに名指ししていた。",
+                    given(w, pt),
+                    given(w, pt),
+                    person_ref(w, th, RefStyle::KinOf(pt), day),
+                    w.p(a).given
+                );
+            }
+            if rel.is_none() {
+                // no kin of the dead was left under the roof
+                return format!("{at}身寄りのなかった亡き{}の家は、同じ屋根の下で暮らしてきた{heir}が{land}。", given(w, pt));
+            }
             match rel.as_deref() {
                 Some("夫") | Some("妻") => format!("{at}{}{}亡きあと、{heir}が家を守ることになった。", rel.as_deref().unwrap_or(""), given(w, pt)),
                 Some(r) => format!("{at}{heir}が亡き{r}{}の跡を{land}。", given(w, pt)),
@@ -755,6 +940,10 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
             let moved = ev.a != ev.b;
             if w.p(a).age_on(day) >= 16 {
                 let host = person_ref(w, pt, RefStyle::KinOf(a), day);
+                if ev.reason == Reason::Feud && th.is_some() {
+                    let avoided = person_ref(w, th, RefStyle::KinOf(a), day);
+                    return format!("{at}ひとり暮らしになっていた{}は、折り合いの悪い{avoided}の家を避け、{host}のもとに身を寄せた。", tr(a));
+                }
                 return if moved {
                     format!("ひとり暮らしになっていた{}が、{}に住む{host}の家に身を寄せた。", tr(a), sname(w, SettleId(ev.b as u16)))
                 } else {
@@ -765,12 +954,13 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
             let away = if moved { format!("{}の", sname(w, SettleId(ev.b as u16))) } else { String::new() };
             match kin_label(w, a, pt) {
                 Some(k) => format!("{at}親を亡くした{child}は、{away}{k}の{}に引き取られた。", given(w, pt)),
+                None if ev.reason == Reason::Friendship && th.is_some() => format!("{at}親を亡くした{child}を、亡き{}と親しかった{}が引き取った。", w.p(th).given, tr(pt)),
                 None => format!("{at}身寄りをなくした{child}を、{away}{}の家が引き取った。", tr(pt)),
             }
         }
         Moved => {
             let (from, to) = (sname(w, SettleId(ev.a.max(0) as u16)), sname(w, SettleId(ev.b.max(0) as u16)));
-            let family = ev.sig >= 2;
+            let family = ev.sig >= 2 && has_followers(w, ev);
             let who = tr(a);
             match ev.reason {
                 Reason::Marriage => {
@@ -787,6 +977,8 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
                         format!("{who}は{}を頼って、{from}から{to}へ移った。", kin(a, th))
                     }
                 }
+                Reason::Feud if family => format!("{who}一家は、{}との諍いに嫌気がさし、{from}を引き払って{to}へ移った。", tr(th)),
+                Reason::Feud => format!("{}との不和がもとで、{who}は{from}を出て{to}へ移った。", tr(th)),
                 Reason::Shortage if family => format!("食い詰めた{who}一家が{from}を捨て、{to}へ移った。"),
                 Reason::Shortage => format!("{from}では食べていけず、{who}は{to}へ移った。"),
                 Reason::Crowding if family => format!("{who}一家が手狭な{from}を出て、{to}へ移った。"),
@@ -799,18 +991,25 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
             let p = w.p(a);
             let tname = occ_name(Occupation::from_code(ev.b), p.sex);
             if th.is_some() {
-                format!("{}も{}に連れられて{pl}へやって来た。", p.given, gv(th))
+                format!("{}も{}に連れられて{pl}へやって来た。", gv(a), gv(th))
             } else if ev.reason == Reason::Custom {
-                format!("{tname}を欠いていた{pl}に、遠方から{tname}の{}が招かれた。", p.given)
+                format!("{tname}を欠いていた{pl}に、遠方から{tname}の{}が招かれた。", gv(a))
             } else if ev.sig >= 2 {
-                format!("{tname}の{}一家が街道の向こうからやって来て、{pl}に居を定めた。", p.given)
+                format!("{tname}の{}一家が街道の向こうからやって来て、{pl}に居を定めた。", gv(a))
             } else {
-                format!("よその土地から{tname}の{}が流れてきて、{pl}に住みついた。", p.given)
+                format!("よその土地から{tname}の{}が流れてきて、{pl}に住みついた。", gv(a))
             }
         }
         Left => {
             let who = tr(a);
-            let family = ev.sig >= 2;
+            let family = ev.sig >= 2 && has_followers(w, ev);
+            if ev.reason == Reason::Feud {
+                return if family {
+                    format!("{who}一家は、{}との諍いに嫌気がさし、{pl}を捨てて遠い土地へ去った。", tr(th))
+                } else {
+                    format!("{}との不和がもとで、{who}は{pl}を出て、遠い土地へ去った。", tr(th))
+                };
+            }
             if th.is_some() {
                 return format!("{}も家族とともに{pl}を去った。", gv(a));
             }
@@ -873,6 +1072,8 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
                     Some(f) => format!("{f}から届いた麦のおかげで、{pl}はひと息ついた。"),
                     None => format!("よそから届いた麦のおかげで、{pl}はひと息ついた。"),
                 }
+            } else if ev.b == 1 {
+                format!("新麦が蔵に入り、{}に及んだ{pl}の飢饉はようやく終わった。", span_text(ev.a))
             } else {
                 format!("新麦が蔵に入り、{pl}の飢えはようやく去った。")
             }
@@ -903,7 +1104,226 @@ pub fn render_event_with(w: &World, ev: &Event, place: bool) -> String {
             };
             format!("{pl}の人々が{how}、新しい畑を{}枚ひらいた。", kanji(ev.a))
         }
+        Visited => {
+            let (x, y) = (tr(a), tr(pt));
+            let dear = if ev.reason == Reason::Friendship { "親しい" } else { "" };
+            match (ev.a, v(3)) {
+                (0, 0) => format!("{at}{x}が、病で臥せっている{dear}{y}を見舞った。"),
+                (0, 1) => format!("{at}{x}が粥を持って、寝込んでいる{y}の枕もとを訪ねた。"),
+                (0, _) => format!("{at}{y}の病を案じて、{x}が様子を見に行った。"),
+                (1, 0) => format!("{at}{x}が年老いた{y}の家に顔を出し、話し相手になった。"),
+                (1, 1) => format!("{at}{x}が{y}の様子を見に寄り、水汲みを済ませて帰った。"),
+                (1, _) => format!("{at}{y}は足が弱って外へ出られない。{x}が訪ねて、{}の近ごろの話を聞かせた。", st.map(kind_word).unwrap_or("村")),
+                (2, 0) => format!("{at}{x}が、身内を亡くしたばかりの{y}を訪ね、悔やみを述べた。"),
+                (2, _) => format!("{at}{x}が{y}の家へ悔やみに行き、しばらく黙って座っていた。"),
+                (3, 0) => format!("{at}{x}が、赤子の生まれた{y}の家に祝いを持っていった。"),
+                (3, _) => format!("{at}{x}が{y}の家の赤子の顔を見に行った。"),
+                (_, 0) => format!("{at}{x}が{dear}{y}の家に立ち寄り、日が傾くまで話しこんだ。"),
+                (_, 1) => format!("{at}{x}と{y}が、戸口で長いこと立ち話をしていた。"),
+                _ => format!("{at}{x}が{y}を訪ね、炉端でしばらく過ごして帰った。"),
+            }
+        }
+        Gift => {
+            let what = gift_word(Occupation::from_code(ev.a), day, v(2));
+            let (x, y) = (tr(a), tr(pt));
+            if ev.reason == Reason::Friendship {
+                [format!("{at}{x}が、親しい{y}に{what}を分けた。"), format!("{at}{x}がいつものように、{y}の家へ{what}を持っていった。")][v(2) as usize].clone()
+            } else {
+                match v(3) {
+                    0 => format!("{at}{x}が{y}の家に{what}を届けた。"),
+                    1 => format!("{at}{x}が{what}を持って{y}を訪ねた。"),
+                    _ => format!("{at}{x}から{y}へ、{what}のお裾分けがあった。"),
+                }
+            }
+        }
+        LentHand => {
+            let (x, y) = (tr(a), tr(pt));
+            let ky = kin(a, pt);
+            match (ev.a, v(2)) {
+                (0, 0) => format!("{at}{x}が{y}の畑の刈り入れを手伝った。"),
+                (0, _) => format!("{at}刈り入れの忙しいさなか、{x}が{y}の畑に手を貸した。"),
+                (1, 0) => format!("{at}{x}が{y}の家の屋根の繕いを手伝った。"),
+                (1, _) => format!("{at}{x}が{y}の垣根の直しに手を貸した。"),
+                (2, 0) => format!("{at}{x}が、冬支度の薪割りを{y}の家の分まで引き受けた。"),
+                (2, _) => format!("{at}{x}が{y}の薪小屋を満たすのを手伝った。"),
+                (_, 0) => format!("{at}{x}と{ky}が、並んで夕餉の支度をしていた。近ごろは二人で台所に立つことが多い。"),
+                _ => format!("{at}{x}が{ky}の繕い物を引き受け、二人は遅くまで話をしていた。"),
+            }
+        }
+        Quarrel => {
+            let body = quarrel_text(w, ev, v(2));
+            let seen = match ev.witnesses.first() {
+                Some(&wt) if ev.a <= 5 && v(3) == 0 => format!("{}が間に入って、その場は収まった。", person_ref(w, wt, RefStyle::Trade, day)),
+                _ => String::new(),
+            };
+            if ev.b == 1 {
+                format!("{at}{body}。これを境に、二人は口もきかなくなった。")
+            } else if ev.reason == Reason::Feud && ev.a != 8 {
+                format!("{at}かねて折り合いの悪い二人のことである。{body}。{seen}")
+            } else {
+                format!("{at}{body}。{seen}")
+            }
+        }
+        Reconciled => {
+            let (x, y) = (tr(a), tr(pt));
+            let span = span_text(ev.a);
+            if th.is_some() {
+                format!("{at}{}のとりなしで、{x}と{y}が{span}ぶりに言葉を交わし、仲直りした。", tr(th))
+            } else if v(2) == 0 {
+                format!("{at}{x}が{y}の家を訪ねて頭を下げ、{span}続いた不和が解けた。")
+            } else {
+                format!("{at}{span}のあいだ口をきかなかった{x}と{y}が、ようやく杯を交わした。")
+            }
+        }
+        Inseparable => {
+            let (x, y) = (child_ref(w, a), child_ref(w, pt));
+            match (v(3), season_of(day)) {
+                (0, _) => format!("{at}{x}と{y}は、どこへ行くにも一緒の仲良しになった。"),
+                (1, Season::Summer) => format!("{at}{x}と{y}が、毎日のように連れ立って川へ水遊びに行くようになった。"),
+                (1, Season::Winter) => format!("{at}{x}と{y}が、雪のなかを朝から晩まで一緒に駆けまわっている。"),
+                (1, _) => format!("{at}{x}と{y}が、朝から晩まで連れ立って遊ぶようになった。"),
+                _ => format!("{at}{x}は近ごろ、{y}のあとばかりついて歩いている。"),
+            }
+        }
+        Taught => {
+            let craft = craft_word(Occupation::from_code(ev.a));
+            let (x, y) = (tr(a), child_ref(w, pt));
+            match v(3) {
+                0 => format!("{at}{x}が、近所の{y}に{craft}の手ほどきをするようになった。"),
+                1 => format!("{at}{y}が、{x}のもとへ通って{craft}を習いはじめた。"),
+                _ => format!("{at}{x}は近ごろ、{y}をつかまえては{craft}のこつを話して聞かせている。"),
+            }
+        }
+        Helped => {
+            let (x, y) = (tr(a), tr(pt));
+            let friend = ev.reason == Reason::Friendship;
+            let lead = if friend { format!("{}と親しい{x}", gv(pt)) } else { x.clone() };
+            match (ev.a, v(2)) {
+                (0, 0) => format!("{at}焼け出された{y}一家を、{lead}が家に泊め、当座の暮らしの面倒を見た。"),
+                (0, _) => format!("{at}{lead}が、火事で家財を失った{y}に鍋釜と麦を分けた。"),
+                (1, 0) => format!("{at}{y}が重い病で倒れているあいだ、{lead}が畑と家の面倒を見た。"),
+                (1, _) => format!("{at}{lead}が、病人を抱えた{y}の家に通い、水汲みと煮炊きを引き受けた。"),
+                (2, 0) => format!("{at}{lead}が、食べる物に困った{y}の家に麦を分けた。"),
+                (2, _) => format!("{at}蔵の乏しいなか、{lead}は{y}の家に自分のところの麦を届けた。"),
+                (_, 0) => format!("{at}流行り病を恐れて誰も近づかないなか、{lead}が{y}の家に食べ物を運んだ。"),
+                _ => format!("{at}{lead}が、熱病に倒れた{y}の家の世話を買って出た。"),
+            }
+        }
+        SuitRefused => {
+            let because = match w.log.get(ev.causes[0]).map(|c| (c.kind, c.a)) {
+                Some((Quarrel, topic)) => format!("両家には、{}をめぐる諍いが尾を引いている。", quarrel_topic(topic)),
+                Some((WeddingCalledOff, _)) => "両家のあいだには、以前の破談のしこりが残っている。".to_string(),
+                Some((SuitRefused, _)) => "両家のあいだには、前にも縁談を断った断られたの因縁がある。".to_string(),
+                Some((Inherited, _)) => "跡目をめぐるわだかまりが、まだ消えていない。".to_string(),
+                _ => "両家の仲がよくないためである。".to_string(),
+            };
+            let (x, y) = (tr(a), tr(pt));
+            let wife = if w.p(a).sex == Sex::Male { "妻" } else { "夫" };
+            if th.is_some() && w.present(th) && w.p(th).household == w.p(a).household && th != a {
+                format!("{at}{x}は{y}を{wife}に望んだが、{}が許さなかった。{because}", person_ref(w, th, RefStyle::KinOf(a), day))
+            } else if th.is_some() {
+                format!("{at}{x}が{y}との縁組を申し込んだが、{}は首を縦に振らなかった。{because}", person_ref(w, th, RefStyle::KinOf(pt), day))
+            } else {
+                format!("{at}{x}と{y}の縁組は、まとまらなかった。{because}")
+            }
+        }
+        MerchantCame => {
+            let from = sname(w, SettleId(ev.a.max(0) as u16));
+            let x = gv(a);
+            match v(4) {
+                0 => format!("{from}から商人の{x}が荷を担いでやって来て、{pl}の広場に店を広げた。"),
+                1 => format!("{from}の商人{x}が、塩と布を積んで{pl}に着いた。"),
+                2 => format!("いつもの{from}の商人{x}が、{pl}に回ってきた。"),
+                _ => format!("{from}から商人の{x}が来た。{pl}の人々は品を見がてら、よその話を聞きに集まった。"),
+            }
+        }
+        KinVisit => {
+            let from = sname(w, SettleId(ev.a.max(0) as u16));
+            let stay = if ev.b >= 4 { format!("{}日ほど泊まっていくという。", kanji(ev.b)) } else { "二、三日で帰るという。".to_string() };
+            if v(2) == 0 {
+                format!("{at}{from}から{}が、{}を訪ねてきた。{stay}", gv(a), kin(a, pt))
+            } else {
+                format!("{at}{}の家に、{from}に住む{}が訪ねてきた。{stay}", tr(pt), kin(pt, a))
+            }
+        }
+        WordCame => {
+            let from = SettleId(ev.b.max(0) as u16);
+            let carrier = carrier_ref(w, th, from, ev.place, day);
+            let who = tr(a);
+            let k = kin(a, pt);
+            let ago = if ev.a <= 2 { "つい先日".to_string() } else { format!("{}前", span_text(ev.a)) };
+            match w.log.get(ev.causes[0]) {
+                Some(c) if c.kind == Died => {
+                    let dc = cause_word(DeathCause::from_code(c.a));
+                    if v(2) == 0 {
+                        format!("{at}{carrier}が、{who}に{k}の死を伝えた。{}で{dc}亡くなったのは、{ago}のことだという。", sname(w, c.place))
+                    } else {
+                        format!("{at}{who}は、{}にいた{k}が{dc}亡くなったと、{carrier}から聞かされた。{ago}のことだった。", sname(w, c.place))
+                    }
+                }
+                Some(c) if c.kind == Married => format!("{at}{carrier}の話で、{who}は{k}が{}で祝言を挙げたと知った。", sname(w, c.place)),
+                Some(c) if c.kind == Born => {
+                    let label = kin_label(w, a, pt).unwrap_or_else(|| "身内".to_string());
+                    let _ = c;
+                    format!("{at}{who}のもとに、{}で{label}が生まれたとの知らせが届いた。伝えたのは{carrier}である。", sname(w, from))
+                }
+                _ => format!("{at}{carrier}が、{who}に{k}の消息を伝えた。"),
+            }
+        }
+        EpidemicBegan => {
+            if ev.a >= 0 {
+                let from = sname(w, SettleId(ev.a as u16));
+                if a.is_some() && home_on(w, a, day) == ev.place {
+                    format!("{from}から{}が戻って間もなく、{pl}でも熱に倒れる者が出はじめた。{from}の流行り病が入ったのである。", tr(a))
+                } else if a.is_some() {
+                    format!("{from}から{}が来て間もなく、{pl}でも熱に倒れる者が出はじめた。{from}の流行り病が入ったのである。", tr(a))
+                } else {
+                    format!("{from}の流行り病が、{pl}にも入った。")
+                }
+            } else if v(2) == 0 {
+                format!("遠くの街道筋から流行り病が{pl}に入り、熱に倒れる者が相次いだ。")
+            } else {
+                format!("{pl}に、街道の向こうから熱病が入った。日を追って寝込む家が増えていく。")
+            }
+        }
+        EpidemicEnded => {
+            let span = span_text(ev.b);
+            match ev.a {
+                0 => format!("{span}にわたって{pl}を騒がせた流行り病が去った。幸い、命を落とした者はなかった。"),
+                n if n >= 10 => format!("{span}にわたって{pl}を苦しめた流行り病が、ようやく下火になった。亡くなった者は{}人にのぼる。墓地には同じ年の墓が並んだ。", kanji(n)),
+                n => format!("{span}にわたって{pl}を苦しめた流行り病が、ようやく下火になった。亡くなった者は{}人。", kanji(n)),
+            }
+        }
+        RoadClosed => {
+            let whence = sname(w, SettleId(ev.a.max(0) as u16));
+            if v(2) == 0 {
+                format!("{whence}で流行り病が出たと聞き、{pl}は道に縄を張って、よそ者の出入りを止めた。")
+            } else {
+                format!("{whence}の流行り病の知らせに、{pl}の人々は寄り合いを開き、街道への道を閉ざすと決めた。")
+            }
+        }
+        RoadReopened => {
+            let span = span_text(ev.b);
+            if ev.a == 1 {
+                format!("{span}ぶりに{pl}の道が開かれた。道を閉ざしたおかげで、流行り病はついに入らなかった。")
+            } else {
+                format!("{pl}は{span}ぶりに道を開いた。閉ざしたかいもなく、病は入りこんでいた。")
+            }
+        }
+        Famine => {
+            let span = span_text(ev.a);
+            if v(2) == 0 {
+                format!("{pl}の蔵はとうに空になり、飢えが始まった。草の根を掘り、種麦にまで手をつける家が出ている。")
+            } else {
+                format!("{span}続いた食糧不足は、ついに飢饉となった。{pl}では弱い者から倒れていく。")
+            }
+        }
     }
+}
+
+/// Whether a household followed the one who moved or left (their own moves cite this one).
+fn has_followers(w: &World, ev: &Event) -> bool {
+    w.log.events[ev.id.ix() + 1..].iter().take(80).take_while(|n| n.day == ev.day).any(|n| n.kind == ev.kind && n.third == ev.actor && n.causes.contains(&ev.id))
 }
 
 /// Where a person lived when an event happened (their home may have changed since).
@@ -970,6 +1390,7 @@ fn render_death(w: &World, ev: &Event, at: &str, st: Option<&Settlement>) -> Str
             DeathCause::Drowning => format!("{at}{who}が{}で溺れて亡くなった。{still}", if coast { "海" } else { "川" }),
             DeathCause::Fall => format!("{at}{who}が高い所から落ちて亡くなった。{still}"),
             DeathCause::Mishap => format!("{at}{who}が不慮の事故で亡くなった。{still}"),
+            DeathCause::Plague => format!("{at}{who}が流行り病で亡くなった。{still}"),
             _ => format!("{at}{who}が病で亡くなった。{still}"),
         };
     }
@@ -1040,7 +1461,17 @@ fn render_death(w: &World, ev: &Event, at: &str, st: Option<&Settlement>) -> Str
                 format!("{at}{who}が不慮の事故で命を落とした。{years}")
             }
         }
+        DeathCause::Plague => match (v(3), ill) {
+            (0, Some(i)) => format!("{at}流行り病に倒れた{who}が、{}で息を引き取った。{years}", span_text(day - i.day)),
+            (1, _) => format!("{at}{who}も流行り病に連れていかれた。{years}"),
+            _ => format!("{at}{who}が流行り病で亡くなった。{years}"),
+        },
     };
+    if cause.is_accident() {
+        if let Some(&wt) = ev.witnesses.first() {
+            s.push_str(&format!("居合わせた{}にも、どうすることもできなかった。", person_ref(w, wt, RefStyle::Trade, day)));
+        }
+    }
     if cause != DeathCause::Childbirth && p.pregnancy.is_some() {
         s.push_str("お腹の子も助からなかった。");
     }
@@ -1093,6 +1524,7 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
         births.clear();
     };
     let mut illness_lines = 0;
+    let (mut feud_lines, mut help_lines, mut taught_lines, mut pupil_lines, mut word_lines) = (0, 0, 0, 0, 0);
     let mut consumed: Vec<EventId> = Vec::new();
     let mut mourned: Vec<PersonId> = Vec::new();
     let mut took_over = false;
@@ -1199,12 +1631,36 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
                     format!("{at}、{}ようになった。", work_phrase(trade))
                 });
             }
-            FinishedApprenticeship => {
+            FinishedApprenticeship if is_actor => {
                 let tname = occ_name(Occupation::from_code(ev.a), p.sex);
+                let master = ev.third;
+                let own = master.is_some() && (p.mother == master || p.father == master);
                 line = Some(if ev.reason == Reason::Work {
                     format!("{at}、{tname}のいなくなった{}で跡を引き受けた。", kind_word(w.s(ev.place)))
+                } else if master.is_some() && !own && ev.b == 1 {
+                    format!("{at}年季が明けて{tname}になったが、師の{}とは最後まで反りが合わなかった。", given(w, master))
+                } else if master.is_some() && !own {
+                    let years = cause_event(w, ev, TookUpWork).map_or(0, |t| (day - t.day) / DAYS_PER_YEAR);
+                    if years >= 2 {
+                        format!("{}のもとで{}年のあいだ腕を磨き、{at}一人前の{tname}になった。", given(w, master), kanji(years))
+                    } else {
+                        format!("{at}、{}のもとでの年季が明け、一人前の{tname}になった。", given(w, master))
+                    }
                 } else {
                     format!("{at}年季が明け、一人前の{tname}になった。")
+                });
+            }
+            FinishedApprenticeship if pupil_lines < 2 && ev.reason != Reason::Work => {
+                // as the master
+                pupil_lines += 1;
+                let x = ev.actor;
+                let tname = occ_name(Occupation::from_code(ev.a), w.p(x).sex);
+                line = Some(if let Some(kin) = kin_label(w, id, x).filter(|_| w.is_kin(id, x)) {
+                    format!("{at}、{kin}{}を一人前の{tname}に育て上げた。", w.p(x).given)
+                } else if ev.b == 1 {
+                    format!("{at}、弟子の{}の年季が明けた。最後まで反りの合わない師弟だった。", given(w, x))
+                } else {
+                    format!("{at}、弟子の{}を一人前の{tname}に育て上げた。", given(w, x))
                 });
             }
             Betrothed => {
@@ -1213,6 +1669,17 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
                 let later = life[ix + 1..].iter().find(|e| (e.kind == Married || e.kind == WeddingCalledOff) && (e.actor == other || e.patient == other));
                 match later {
                     Some(e) if e.kind == Married => {} // told with the wedding
+                    Some(e) if e.reason == Reason::Feud => {
+                        consumed.push(e.id);
+                        let who_broke = if e.third == id || (e.actor == id && e.third == id) {
+                            "自分から縁組を取りやめた".to_string()
+                        } else if e.actor == id {
+                            format!("{}が縁組を取りやめにした", kin(e.third))
+                        } else {
+                            format!("先方の{}に縁組を取りやめにされた", person_ref(w, e.third, RefStyle::KinOf(other), day))
+                        };
+                        line = Some(format!("{at}{}と言い交わしたが、祝言の支度をめぐって両家が揉め、{who_broke}。", given(w, other)));
+                    }
                     Some(e) => {
                         consumed.push(e.id);
                         let dc = w.p(other).death_cause.map(cause_word).unwrap_or("");
@@ -1225,7 +1692,9 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
                 let other = if is_actor { ev.patient } else { ev.actor };
                 let again = was_married_before(w, id, ev.id);
                 let betrothal = cause_event(w, ev, Betrothed);
+                let playmates = life[..ix].iter().any(|e| e.kind == Inseparable && (e.actor == other || e.patient == other));
                 let how = match (ev.reason, k % 2) {
+                    _ if playmates => "幼なじみの",
                     (Reason::Arranged, 0) => "親の決めた縁で、",
                     (Reason::Love, 0) => "想い合って、",
                     _ => "",
@@ -1273,6 +1742,21 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
             HouseholdFounded if is_actor && matches!(ev.reason, Reason::Crowding | Reason::Custom) => {
                 line = Some(format!("{at}、{}の家を出て自分の家を構えた。", kin(ev.third)));
             }
+            Inherited if ev.third == id => {
+                // passed over
+                let prev = ev.patient;
+                mourned.push(prev);
+                let label = kin_label(w, id, prev).unwrap_or_default();
+                let dc = w.p(prev).death_cause.map(cause_word).unwrap_or("");
+                line = Some(format!("{at}{label}{}を{dc}亡くした。跡取りには{}が名指しされ、家は継げなかった。{label}とは折り合いが悪かった。", w.p(prev).given, kin(ev.actor)));
+            }
+            Inherited if is_actor && ev.reason == Reason::Favour => {
+                let prev = ev.patient;
+                mourned.push(prev);
+                let label = kin_label(w, id, prev).unwrap_or_default();
+                let land = if ev.b > 0 { format!("畑{}枚とともに", kanji(ev.b)) } else { String::new() };
+                line = Some(format!("{at}{label}{}を亡くし、{}を差し置いて跡取りに名指しされ、{land}家を継いだ。", w.p(prev).given, kin(ev.third)));
+            }
             Inherited if is_actor => {
                 let prev = ev.patient;
                 let is_parent = prev == p.mother || prev == p.father;
@@ -1293,20 +1777,28 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
                     let land = if ev.b > 0 { format!("畑{}枚とともに", kanji(ev.b)) } else { String::new() };
                     match kin_label(w, id, prev) {
                         Some(r) => format!("{at}、亡き{r}の跡を{land}継いだ。"),
-                        None => format!("{at}、亡き{}の家を{land}継いだ。", given(w, prev)),
+                        None => format!("{at}、同じ屋根の下で暮らしてきた{}が亡くなり、その家を{land}継いだ。", given(w, prev)),
                     }
                 });
             }
             TakenIn => {
                 let other = if is_actor { ev.patient } else { ev.actor };
                 let moved = if ev.a != ev.b { format!("{}の", sname(w, SettleId(ev.b.max(0) as u16))) } else { String::new() };
-                line = Some(if is_actor && p.age_on(day) >= 16 {
+                if ev.third == id {
+                    continue; // the one whose roof was passed by, or the dead friend: not their line
+                }
+                line = Some(if is_actor && p.age_on(day) >= 16 && ev.reason == Reason::Feud && ev.third.is_some() {
+                    format!("{at}、折り合いの悪い{}の家を避けて、{moved}{}のもとに身を寄せた。", kin(ev.third), kin(other))
+                } else if is_actor && p.age_on(day) >= 16 {
                     format!("{at}、{moved}{}の家に身を寄せた。", kin(other))
                 } else if is_actor {
                     match kin_label(w, id, other) {
                         Some(r) => format!("{at}親を亡くし、{moved}{r}の{}に引き取られた。", given(w, other)),
+                        None if ev.reason == Reason::Friendship && ev.third.is_some() => format!("{at}親を亡くし、{moved}亡き{}の友だった{}に引き取られて育った。", kin_label(w, id, ev.third).unwrap_or_default(), person_ref(w, other, RefStyle::Trade, day)),
                         None => format!("{at}身寄りをなくし、{moved}{}の家に引き取られた。", person_ref(w, other, RefStyle::Trade, day)),
                     }
+                } else if w.p(other).age_on(day) < 16 && ev.reason == Reason::Friendship && ev.third.is_some() {
+                    format!("{at}、亡き友{}の遺した{}を引き取って育てた。", w.p(ev.third).given, given(w, other))
                 } else if w.p(other).age_on(day) >= 16 {
                     format!("{at}、ひとりになった{}を家に迎えた。", kin(other))
                 } else {
@@ -1319,6 +1811,7 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
             Moved if is_actor => {
                 let (from, to) = (sname(w, SettleId(ev.a.max(0) as u16)), sname(w, SettleId(ev.b.max(0) as u16)));
                 line = Some(match ev.reason {
+                    Reason::Feud => format!("{at}、{}との不和がもとで{from}にいづらくなり、{to}へ移った。", person_ref(w, ev.third, RefStyle::Trade, day)),
                     Reason::Marriage => format!("{at}、{}と所帯を持つために{to}へ移った。", given(w, ev.third)),
                     Reason::Kin if cause_event(w, ev, Moved).is_some() || ev.third.is_none() => format!("{at}、家族とともに{from}から{to}へ移った。"),
                     Reason::Kin => format!("{at}、{}を頼って{to}へ移った。", kin(ev.third)),
@@ -1330,28 +1823,130 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
             Left if is_actor => {
                 let place = sname(w, ev.place);
                 let why = match ev.reason {
-                    Reason::Shortage => "食い詰めて",
-                    Reason::Crowding => "身の置きどころを求めて",
-                    Reason::Kin => "家族とともに",
-                    _ => "広い世界を見ようと",
+                    Reason::Feud => format!("{}との不和がもとで、", person_ref(w, ev.third, RefStyle::Trade, day)),
+                    Reason::Shortage => "食い詰めて".to_string(),
+                    Reason::Crowding => "身の置きどころを求めて".to_string(),
+                    Reason::Kin => "家族とともに".to_string(),
+                    _ => "広い世界を見ようと".to_string(),
                 };
                 line = Some(format!("{at}、{why}{place}を出て遠い土地へ旅立った。その後のことは伝わっていない。"));
             }
-            FellIll if ev.a >= 2 && illness_lines < 3 => {
+            // illnesses: only the ones that marked the life
+            FellIll if is_actor && (ev.a >= 3 || (ev.a >= 2 && matches!(ev.reason, Reason::Plague | Reason::Hunger))) => {
                 let end = life[ix + 1..].iter().find(|e| e.kind == Recovered && e.causes.contains(&ev.id));
                 if let Some(r) = end {
-                    illness_lines += 1;
-                    consumed.push(r.id);
-                    let what = match ev.reason {
-                        Reason::Hunger => "飢えで倒れた",
-                        Reason::Cold => "寒さに倒れた",
-                        _ => "重い病を患った",
-                    };
-                    line = Some(if r.a == 1 {
-                        format!("{at}{what}。一命は取りとめたものの、それからは体が弱くなった。")
-                    } else {
-                        format!("{at}{what}が、{}ののち持ち直した。", span_text(r.b))
+                    let marked = r.a == 1 || r.third.is_some() || ev.reason != Reason::Illness;
+                    if illness_lines < 2 && marked {
+                        illness_lines += 1;
+                        consumed.push(r.id);
+                        let what = match ev.reason {
+                            Reason::Hunger => "飢えで倒れた".to_string(),
+                            Reason::Cold => "寒さに倒れた".to_string(),
+                            Reason::Plague => format!("{}を襲った流行り病にかかった", sname(w, ev.place)),
+                            _ => "重い病を患った".to_string(),
+                        };
+                        let healer = if r.third.is_some() { format!("{}の手当てを受け、", person_ref(w, r.third, RefStyle::Trade, r.day)) } else { String::new() };
+                        line = Some(if r.a == 1 {
+                            format!("{at}{what}。{healer}一命は取りとめたものの、それからは体が弱くなった。")
+                        } else {
+                            format!("{at}{what}が、{healer}{}ののち持ち直した。", span_text(r.b))
+                        });
+                    }
+                }
+            }
+            Inseparable => {
+                // one sentence for the friends of childhood, at the first of them
+                let mates: Vec<PersonId> = life.iter().filter(|e| e.kind == Inseparable).map(|e| if e.actor == id { e.patient } else { e.actor }).collect();
+                let other = if is_actor { ev.patient } else { ev.actor };
+                if mates.first() == Some(&other) && life.iter().position(|e| e.kind == Inseparable) == Some(ix) {
+                    let a = &w.p(other).given;
+                    let place = kind_word(w.s(ev.place));
+                    line = Some(match (mates.get(1), k % 2) {
+                        (Some(&b), 0) => format!("幼いころは{a}や{}といつも連れ立って、{place}じゅうを駆けまわって育った。", w.p(b).given),
+                        (Some(&b), _) => format!("{at}、{a}と大の仲良しになり、どこへ行くにも一緒だった。やがて{}とも離れがたい仲になった。", w.p(b).given),
+                        (None, 0) => format!("{at}、{a}と大の仲良しになり、どこへ行くにも一緒だった。"),
+                        (None, _) => format!("幼いころは{a}といつも連れ立って、{place}じゅうを駆けまわって育った。"),
                     });
+                }
+            }
+            Taught if taught_lines < 2 => {
+                taught_lines += 1;
+                let craft = craft_word(Occupation::from_code(ev.a));
+                line = Some(if is_actor {
+                    format!("{at}、近所の子{}に{craft}を教えるようになった。", w.p(ev.patient).given)
+                } else {
+                    format!("{at}、近所の{}のもとへ通い、{craft}を教わった。", person_ref(w, ev.actor, RefStyle::Trade, day))
+                });
+            }
+            Quarrel if (ev.b == 1 || ev.sig >= 2) && feud_lines < 2 => {
+                feud_lines += 1;
+                let other = if is_actor { ev.patient } else { ev.actor };
+                let made_up = life[ix + 1..].iter().find(|e| e.kind == Reconciled && (e.actor == other || e.patient == other));
+                let topic = quarrel_topic(ev.a);
+                let mut s = if ev.b == 1 {
+                    format!("{at}、{topic}のことで{}と言い争い、それきり口をきかなくなった。", kin(other))
+                } else {
+                    format!("{at}、{topic}のことで{}と激しく言い争った。", kin(other))
+                };
+                if let Some(r) = made_up {
+                    consumed.push(r.id);
+                    let by = if r.third.is_some() { format!("{}のとりなしで", person_ref(w, r.third, RefStyle::Trade, r.day)) } else { String::new() };
+                    s.push_str(&format!("{by}二人が仲直りしたのは、{}後のことである。", span_text(r.day - day)));
+                } else if p.present() && w.present(other) && mind::mods_sum(w, id, other) <= -20 {
+                    s.push_str("いまも仲は戻っていない。");
+                }
+                line = Some(s);
+            }
+            Reconciled if ev.third != id && ev.sig >= 2 => {
+                let other = if is_actor { ev.patient } else { ev.actor };
+                line = Some(format!("{at}、{}のあいだ仲たがいしていた{}と仲直りした。", span_text(ev.a), kin(other)));
+            }
+            Helped if help_lines < 3 && ev.a != 0 => {
+                help_lines += 1;
+                let other = if is_actor { ev.patient } else { ev.actor };
+                line = Some(if is_actor {
+                    let what = match ev.a {
+                        1 => "重い病で倒れた",
+                        2 => "食べる物に困った",
+                        _ => "流行り病に倒れた",
+                    };
+                    format!("{at}、{what}{}の一家を助けた。", person_ref(w, other, RefStyle::Trade, day))
+                } else {
+                    let what = match ev.a {
+                        1 => "重い病で倒れたとき",
+                        2 => "食べる物に困ったとき",
+                        _ => "流行り病に倒れたとき",
+                    };
+                    format!("{at}、{what}、{}に助けられた。その恩は長く忘れなかった。", person_ref(w, other, RefStyle::Trade, day))
+                });
+            }
+            Helped if is_actor && help_lines < 3 => {
+                help_lines += 1;
+                line = Some(format!("{at}、火事で焼け出された{}の一家を家に泊め、暮らしの立つまで面倒を見た。", person_ref(w, ev.patient, RefStyle::Trade, day)));
+            }
+            SuitRefused => {
+                let wife = if p.sex == Sex::Male { "妻" } else { "夫" };
+                line = Some(if is_actor {
+                    format!("{at}{}を{wife}に望んだが、{}に許されず、かなわなかった。", given(w, ev.patient), kin(ev.third))
+                } else if ev.patient == id {
+                    format!("{at}{}に望まれたが、{}が首を縦に振らなかった。", person_ref(w, ev.actor, RefStyle::Trade, day), kin(ev.third))
+                } else {
+                    format!("{at}、{}と{}の縁組を許さなかった。", kin(ev.actor), kin(ev.patient))
+                });
+            }
+            WeddingCalledOff if ev.third == id && ev.actor != id && ev.reason == Reason::Feud => {
+                line = Some(format!("{at}、祝言の支度のことで先方と揉め、{}と{}の縁組を取りやめにした。", kin(ev.actor), given(w, ev.patient)));
+            }
+            WordCame if is_actor && word_lines < 2 => {
+                if let Some(c) = w.log.get(ev.causes[0]) {
+                    if c.kind == Died {
+                        word_lines += 1;
+                        let d = ev.patient;
+                        mourned.push(d);
+                        let dc = cause_word(DeathCause::from_code(c.a));
+                        let late = if ev.a >= 6 { format!("{}遅れて", span_text(ev.a)) } else { "ほどなく".to_string() };
+                        line = Some(format!("{at}、{}にいた{}が{dc}亡くなった。その知らせを聞いたのは{late}、{}の口からだった。", sname(w, c.place), kin(d), given(w, ev.third)));
+                    }
                 }
             }
             BeganToFail => line = Some(format!("{at}、老いの衰えが見えはじめた。")),
@@ -1364,8 +1959,14 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
                 let craft = craft_word(Occupation::from_code(ev.a));
                 line = Some(format!("{at}、隠居する{}から{craft}を引き継いだ。", kin(ev.actor)));
             }
-            Fire if is_actor => line = Some(format!("{at}、火事で家財の大半を失った。")),
-            Died => {
+            Fire if is_actor => {
+                let helped = life[ix + 1..].iter().find(|e| e.kind == Helped && e.patient == id && e.causes.contains(&ev.id));
+                line = Some(match helped {
+                    Some(h) => format!("{at}、火事で家財の大半を失ったが、{}が一家を家に泊め、立ち直るまで助けてくれた。", person_ref(w, h.actor, RefStyle::Trade, day)),
+                    None => format!("{at}、火事で家財の大半を失った。"),
+                });
+            }
+            Died if is_actor => {
                 let cause = DeathCause::from_code(ev.a);
                 let age = ev.b;
                 let place = sname(w, ev.place);
@@ -1389,6 +1990,7 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
                     DeathCause::Drowning => "水の事故で、".to_string(),
                     DeathCause::Fall => "転落の事故で、".to_string(),
                     DeathCause::Mishap => "不慮の事故で、".to_string(),
+                    DeathCause::Plague => format!("{}を襲った流行り病にかかり、", kind_word(w.s(ev.place))),
                 };
                 let mut s = format!("{}、{why}{place}で世を去った。", date_text(day));
                 if age < 1 {
@@ -1490,6 +2092,44 @@ pub fn biography(w: &World, id: PersonId) -> Vec<String> {
             items.push((d, 80, "生涯ひとり身で通した。".to_string()));
         }
     }
+    // a long companionship: whoever the small kindnesses of this life went back and forth with
+    {
+        let mut with: Vec<(PersonId, i32, Day, Day)> = Vec::new();
+        for ev in life.iter().filter(|e| matches!(e.kind, Visited | Gift | LentHand | Helped)) {
+            let other = if ev.actor == id { ev.patient } else { ev.actor };
+            if other.is_none() || other == id || ev.third == id {
+                continue;
+            }
+            match with.iter_mut().find(|x| x.0 == other) {
+                Some(x) => {
+                    x.1 += 1;
+                    x.3 = ev.day;
+                }
+                None => with.push((other, 1, ev.day, ev.day)),
+            }
+        }
+        with.retain(|x| x.1 >= 5 && x.3 - x.2 >= 2 * DAYS_PER_YEAR && kin_label(w, id, x.0).is_none());
+        with.sort_by_key(|x| (std::cmp::Reverse(x.1), x.0));
+        for &(other, _, first, last) in with.iter().take(2) {
+            let age = p.age_on(first);
+            let at = if age < 13 { "子どものころ".to_string() } else { format!("{}の", kanji(age / 5 * 5)).replace("の", "のころ") };
+            let at = if age >= 13 && age % 5 != 0 { format!("{}を過ぎたころ", kanji(age / 5 * 5)) } else { at };
+            let who = person_ref(w, other, RefStyle::Trade, first);
+            let years = kanji((last - first) / DAYS_PER_YEAR);
+            let s = if p.present() && w.present(other) && w.day - last <= 3 * DAYS_PER_YEAR {
+                format!("{at}から{who}とは物を分け合い、手を貸し合う仲で、そのつきあいは{years}年を越えていまも続いている。")
+            } else {
+                format!("{at}から{who}とは物を分け合い、手を貸し合う仲で、そのつきあいは{years}年に及んだ。")
+            };
+            items.push((first, 56, s));
+        }
+    }
+    // a healer is remembered by those they brought through
+    let healed: Vec<&&Event> = life.iter().filter(|e| e.kind == Recovered && e.third == id).collect();
+    if healed.len() >= 3 {
+        let last = healed[healed.len() - 1].day;
+        items.push((last, 57, format!("薬師として、重い病に倒れた者を{}人、床から立ち直らせた。", kanji(healed.len() as i32))));
+    }
     items.sort_by_key(|x| (x.0, x.1));
     let mut out: Vec<String> = items.into_iter().map(|x| x.2).collect();
     if p.present() {
@@ -1579,13 +2219,21 @@ pub fn epitaph(w: &World, id: PersonId) -> String {
         let of = if sp.is_some() { format!("{}の{role}。", given(w, sp)) } else { String::new() };
         return format!("{place}の{tname}。{of}子を産んで世を去った。享年{}。", kanji(age));
     }
-    let family = match (sp.is_some(), kids) {
-        (true, 0) => format!("{}の{role}。", given(w, sp)),
-        (true, n) => format!("{}の{role}、{}人の子の{parent_word}。", given(w, sp), kanji(n)),
-        (false, 0) => "生涯ひとり身だった。".to_string(),
-        (false, n) => format!("{}人の子の{parent_word}。", kanji(n)),
+    // a widow or widower lies beside the one who went before
+    let late = if sp.is_none() && p.late_spouse.is_some() { p.late_spouse } else { PersonId::NONE };
+    let family = match (sp.is_some(), late.is_some(), kids) {
+        (true, _, 0) => format!("{}の{role}。", w.p(sp).given),
+        (true, _, n) => format!("{}の{role}、{}人の子の{parent_word}。", w.p(sp).given, kanji(n)),
+        (false, true, 0) => format!("亡き{}の{role}。", w.p(late).given),
+        (false, true, n) => format!("亡き{}の{role}、{}人の子の{parent_word}。", w.p(late).given, kanji(n)),
+        (false, false, 0) => "生涯ひとり身だった。".to_string(),
+        (false, false, n) => format!("{}人の子の{parent_word}。", kanji(n)),
     };
-    let close = if age >= 80 && grandkids > 0 {
+    let close = if p.death_cause == Some(DeathCause::Plague) {
+        format!("{}の流行り病で世を去った。享年{}。", year_text(died), kanji(age))
+    } else if p.death_cause == Some(DeathCause::Hunger) {
+        format!("{}の飢えのなかで世を去った。享年{}。", year_text(died), kanji(age))
+    } else if age >= 80 && grandkids > 0 {
         format!("{}人の孫を見て、{}まで生きた。", kanji(grandkids), kanji(age))
     } else if p.death_cause.map_or(false, |c| c.is_accident()) {
         format!("{}世を去った。享年{}。", cause_word(p.death_cause.unwrap()), kanji(age))
@@ -1644,5 +2292,517 @@ pub fn health_text(w: &World, id: PersonId) -> String {
         Health::Ill { since, severity, .. } => format!("{}で臥せっている（{}から）", if severity >= 3 { "重い病" } else { "病" }, relative_text(w.day, since)),
         Health::Failing { .. } => "老いの衰えが進んでいる".to_string(),
         Health::Bedridden { since, .. } => format!("床に就いたきり（{}から）", relative_text(w.day, since)),
+    }
+}
+
+// ----- ties in words ----------------------------------------------------------------------------------
+
+/// One tie as the person themself might put it.
+#[derive(Clone, Debug)]
+pub struct TieText {
+    pub who: PersonId,
+    /// What the other is to them and how they feel: 「幼なじみ。かけがえなく思っている。」
+    pub feeling: String,
+    /// Why: the event behind the weightiest reason.
+    pub because: String,
+    /// Opinion, -100..=100 (kin and household baseline included).
+    pub value: i32,
+    pub why: Why,
+}
+
+fn degree_word(op: i32) -> &'static str {
+    match op {
+        60..=i32::MAX => "かけがえなく思っている",
+        35..=59 => "深く信頼している",
+        15..=34 => "親しみを感じている",
+        1..=14 => "悪くは思っていない",
+        -14..=0 => "少しわだかまりがある",
+        -34..=-15 => "快く思っていない",
+        -59..=-35 => "顔も見たくないと思っている",
+        _ => "憎んでいる",
+    }
+}
+
+/// What the other is to the holder, by the reason that weighs most.
+pub fn tie_label(w: &World, holder: PersonId, other: PersonId, m: Mod) -> &'static str {
+    let older = w.p(holder).born < w.p(other).born;
+    match m.why {
+        Why::Playmate => "幼なじみ",
+        Why::GoodMaster => "恩のある師匠",
+        Why::HarshMaster => "わだかまりの残る師匠",
+        Why::Pupil => {
+            if m.v >= 0 {
+                "目をかけた弟子"
+            } else {
+                "反りの合わなかった弟子"
+            }
+        }
+        Why::Helped => "苦しいときに助けてくれた恩人",
+        Why::Admired => "一目置いている相手",
+        Why::PassedOver => "跡目を取られた相手",
+        Why::Jilted => "破談でこじれた相手",
+        Why::Rival => "商売敵",
+        Why::InLawFriction => "折り合いの悪い身内",
+        Why::InLawWarmth => "気の合う身内",
+        Why::Mourned => "ともに弔いに立った仲",
+        Why::Healed => "病を看てくれた薬師",
+        Why::Quarrel => "仲たがいの相手",
+        Why::Reconciled => "仲直りした相手",
+        Why::Grief => "亡くして悼んでいる人",
+        Why::Kindness => {
+            if m.v >= 0 {
+                "よくしてくれる人"
+            } else {
+                "世話を焼かされた相手"
+            }
+        }
+        Why::Mentor => {
+            if older {
+                "かわいがっている子"
+            } else {
+                "手ほどきをしてくれた人"
+            }
+        }
+        Why::Refused => "縁談を阻んだ人",
+        Why::TookIn => "育ての親",
+    }
+}
+
+/// The reason in a sentence, from the event behind the modifier.
+pub fn tie_because(w: &World, holder: PersonId, other: PersonId, m: Mod) -> String {
+    let now = w.day;
+    let when = relative_text(now, m.day);
+    let ev = w.log.get(m.ev);
+    let (kind, a) = ev.map_or((EventKind::Founder, 0), |e| (e.kind, e.a));
+    let is_actor = ev.map_or(false, |e| e.actor == holder);
+    let is_patient = ev.map_or(false, |e| e.patient == holder);
+    let o = w.p(other);
+    match m.why {
+        Why::Playmate => "子どものころ、どこへ行くにも一緒だった。".to_string(),
+        Why::GoodMaster => format!("見習いのあいだ、{}を一から仕込んでもらった。", craft_word(Occupation::from_code(a))),
+        Why::HarshMaster => "見習いのあいだ、つらく当たられた。".to_string(),
+        Why::Pupil => {
+            if m.v >= 0 {
+                format!("{when}、一人前になるまで手もとで育てた。")
+            } else {
+                "見習いのころから反りが合わず、けんか別れのように年季が明けた。".to_string()
+            }
+        }
+        Why::Helped => {
+            let what = match a {
+                0 => "火事で焼け出されたとき、家に泊めてもらった",
+                1 => "家の者が重い病で倒れたとき、畑と家の面倒を見てもらった",
+                2 => "食べる物に困ったとき、麦を分けてもらった",
+                _ => "流行り病のさなかに、食べ物を運んでもらった",
+            };
+            format!("{when}、{what}。")
+        }
+        Why::Admired => {
+            if kind == EventKind::Reconciled {
+                format!("{when}、仲たがいを取りなしてくれた。")
+            } else {
+                format!("{when}、困っている人を助けるのをこの目で見た。")
+            }
+        }
+        Why::PassedOver => format!("{when}、自分を差し置いて家の跡を継いだ。"),
+        Why::Jilted => {
+            if is_actor {
+                format!("{when}、祝言を前に、こちらの家から縁組を取りやめた。")
+            } else {
+                format!("{when}、祝言を前に、縁組を取りやめにされた。")
+            }
+        }
+        Why::Rival => format!("同じ{}として、客を取り合っている。", occ_name(o.trade, o.sex)),
+        Why::InLawFriction => "ひとつ屋根の下で、家のやり方をめぐってたびたび角が立つ。".to_string(),
+        Why::InLawWarmth => "ひとつ屋根の下で、よく助け合っている。".to_string(),
+        Why::Mourned => {
+            let dead = ev.map(|e| e.actor).filter(|d| d.is_some());
+            match dead {
+                Some(d) => format!("{when}、{}の弔いにともに立った。", w.p(d).given),
+                None => format!("{when}、同じ弔いにともに立った。"),
+            }
+        }
+        Why::Healed => {
+            if is_actor {
+                format!("{when}、重い病を看てもらい、命を拾った。")
+            } else {
+                format!("{when}、家の者の重い病を看てもらった。")
+            }
+        }
+        Why::Quarrel => {
+            if kind == EventKind::Quarrel && (is_actor || is_patient) {
+                format!("{when}、{}のことで言い争った。", quarrel_topic(a))
+            } else {
+                format!("{when}、身内と言い争った相手である。")
+            }
+        }
+        Why::Reconciled => format!("{when}、長い不和ののちに仲直りした。"),
+        Why::Grief => {
+            let dc = o.death_cause.map(cause_word).unwrap_or("");
+            if kind == EventKind::WordCame {
+                format!("{when}、{dc}亡くなったとの知らせを受けた。")
+            } else {
+                format!("{when}、{dc}亡くした。")
+            }
+        }
+        Why::Kindness => match kind {
+            EventKind::Visited if a == 0 => format!("{when}、病のとき見舞ってくれた。"),
+            EventKind::Visited if a == 2 => format!("{when}、身内を亡くしたとき悔やみに来てくれた。"),
+            EventKind::Visited => "よく顔を見せてくれる。".to_string(),
+            EventKind::Gift => "折にふれて物を分けてくれる。".to_string(),
+            EventKind::LentHand if a == 0 => format!("{when}、刈り入れを手伝ってくれた。"),
+            EventKind::LentHand => "手の足りないとき、力を貸してくれる。".to_string(),
+            EventKind::KinVisit => format!("{when}、遠くから訪ねてきてくれた。"),
+            EventKind::TakenIn => "年をとってから、家に迎えてくれた。".to_string(),
+            EventKind::Helped => format!("{when}、困っているのを見かねて手を貸した。"),
+            _ => "日ごろから行き来がある。".to_string(),
+        },
+        Why::Mentor => {
+            let craft = craft_word(Occupation::from_code(a));
+            if is_actor {
+                format!("近所の子で、{craft}を教えてやっている。")
+            } else {
+                format!("子どものころ、{craft}を教わった。")
+            }
+        }
+        Why::Refused => {
+            if is_actor {
+                format!("{when}、望んだ縁組を許してもらえなかった。")
+            } else {
+                format!("{when}、身内の縁談を断られた。")
+            }
+        }
+        Why::TookIn => "親を亡くしたとき、引き取って育ててくれた。".to_string(),
+    }
+}
+
+/// A person's ties in words, weightiest first (at most `limit`).
+pub fn ties_text(w: &World, id: PersonId, limit: usize) -> Vec<TieText> {
+    let mut out: Vec<TieText> = Vec::new();
+    for t in &w.p(id).ties {
+        let Some(m) = mind::chief_mod(t) else { continue };
+        let op = mind::opinion(w, id, t.who);
+        let label = tie_label(w, id, t.who, m);
+        let because = tie_because(w, id, t.who, m);
+        // a quarrel with someone who is dear all the same (a husband, a mother): the bond is named first
+        let (feeling, because) = if m.why == Why::Grief {
+            (format!("{label}。いまも忘れられずにいる。"), because)
+        } else if (m.v < 0) != (op < 0) && m.v < 0 {
+            let bond = kin_label(w, id, t.who).unwrap_or_else(|| "同じ屋根の下で暮らす人".to_string());
+            (format!("{bond}。{}。", degree_word(op)), format!("{because}それでも、縁の切れる相手ではない。"))
+        } else {
+            (format!("{label}。{}。", degree_word(op)), because)
+        };
+        out.push(TieText { who: t.who, feeling, because, value: op, why: m.why });
+    }
+    out.sort_by_key(|t| (std::cmp::Reverse(t.value.abs()), t.who));
+    out.truncate(limit);
+    out
+}
+
+// ----- lore: what a place tells -------------------------------------------------------------------------
+
+/// How far back a story lies, in the words of those who tell it.
+pub fn age_word(w: &World, here: SettleId, then: Day, now: Day) -> String {
+    let years = (now - then) / DAYS_PER_YEAR;
+    let st = w.s(here);
+    match years {
+        i32::MIN..=1 => "近ごろ".to_string(),
+        2..=7 => "数年前".to_string(),
+        8..=14 => "ひと昔前".to_string(),
+        15..=24 => "ふた昔前".to_string(),
+        25..=44 => "親の代".to_string(),
+        45..=74 => "祖父の代".to_string(),
+        75..=110 => "曾祖父の代".to_string(),
+        _ if then - st.founded <= 25 * DAYS_PER_YEAR => format!("{}ができて間もないころ", kind_word(st)),
+        _ => "遠い昔".to_string(),
+    }
+}
+
+/// 「祖父の代の話」「ふた昔前」
+pub fn age_label(w: &World, here: SettleId, then: Day, now: Day) -> String {
+    let a = age_word(w, here, then, now);
+    if a.ends_with('前') {
+        a
+    } else {
+        format!("{a}の話")
+    }
+}
+
+fn moral_of(ev: &Event, n: i32) -> &'static str {
+    use EventKind::*;
+    // what the old add of their own accord, whatever the story
+    match n {
+        3 => return "あれは祠をおろそかにした報いだと言う年寄りもいる。",
+        4 => return "あの年は春になっても燕が来なかった、と言い足す者もいる。",
+        _ => {}
+    }
+    let alt = n == 2;
+    match ev.kind {
+        Fire if alt => "以来、風の強い晩には、どの家も早めに炉の火を落とす。",
+        Fire => "寝る前には火の始末を二度確かめろ、と年寄りは言う。",
+        Flood if alt => "だから川べりの畑は、いまも安く譲られる。",
+        Flood => "水の出る低い土地に畑を広げるな、と年寄りは言う。",
+        HardWinter if alt => "それからは、どの家も軒の下いっぱいに薪を積むようになった。",
+        HardWinter => "薪は秋のうちに二冬ぶん割っておけ、と年寄りは言う。",
+        EpidemicBegan | EpidemicEnded if alt => "見知らぬ荷車が着くと、いまも年寄りは顔を曇らせる。",
+        EpidemicBegan | EpidemicEnded => "よそで病が出たら、情けをかけずに道を閉ざせ、と年寄りは言う。",
+        Died => match DeathCause::from_code(ev.a) {
+            DeathCause::Drowning => "水を甘く見るな、と子どもらは今も言い聞かされる。",
+            DeathCause::Fall => "高い所では決して急ぐな、と若い者は今も言い聞かされる。",
+            _ => "慣れた仕事ほど気を抜くな、と若い者は今も言い聞かされる。",
+        },
+        Famine | ShortageBegan if alt => "ひもじさを知る者は、いまも麦のひと粒を拾って歩く。",
+        _ => "豊かな年こそ蔵を空けるな、と年寄りは言う。",
+    }
+}
+
+/// The story itself as a plain-past stem without the final 。 — `ev` is the
+/// event as the variant tells it; `legend` names people as a legend does
+/// (ヴィルトという鍛冶屋); `here` decides whether the place is named.
+fn lore_body(w: &World, ev: &Event, here: SettleId, legend: bool) -> Option<String> {
+    use EventKind::*;
+    let day = ev.day;
+    let who = |p: PersonId| -> String {
+        if p.is_none() || p == lore::UNKNOWN_TRAVELLER || p.ix() >= w.persons.len() {
+            return "旅の者".to_string();
+        }
+        let x = w.p(p);
+        let (occ, trade) = work_at(w, p, day);
+        if legend {
+            match occ {
+                Occupation::Child => format!("{}という子", x.given),
+                Occupation::Elder | Occupation::Apprentice => format!("{}という{}", x.given, occ_name(trade, x.sex)),
+                o => format!("{}という{}", x.given, occ_name(o, x.sex)),
+            }
+        } else {
+            person_ref(w, p, RefStyle::Trade, day)
+        }
+    };
+    let st = if ev.place.is_some() && ev.place.ix() < w.settlements.len() { Some(w.s(ev.place)) } else { None };
+    let (a, pt, th) = (ev.actor, ev.patient, ev.third);
+    // which of a stem's wordings: each place has its own way of telling a thing
+    let sv = variant(w, (ev.id.0 as u64).wrapping_mul(31) ^ ((here.0 as u64) << 36), 3) as usize;
+    let body = match ev.kind {
+        SettlementFounded => "最初の家々がこの地に建ち、暮らしが始まった".to_string(),
+        Fire => format!("{}の家から火が出て、家財の大半が焼けた", who(a)),
+        Flood => {
+            if st.map_or(false, |s| s.terrain == Terrain::Coast) {
+                "高波が浜を洗い、畑に潮が入った".to_string()
+            } else {
+                "川があふれ、低い畑がすっかり流された".to_string()
+            }
+        }
+        Drought => ["夏じゅう雨が降らず、畑が乾ききった", "日照りが続いて川が細り、麦が立ち枯れた", "ひと夏、雨らしい雨が降らなかった"][sv].to_string(),
+        LongRain => ["長雨が続き、麦が根から腐った", "幾日も雨がやまず、刈った麦まで芽を吹いた", "夏のあいだ空が晴れず、穂が実らなかった"][sv].to_string(),
+        Blight => "麦に病が広がり、穂が黒く枯れた".to_string(),
+        Frost => "遅霜が降りて、若い芽がやられた".to_string(),
+        Hail => "雹が降って、畑が打たれた".to_string(),
+        HardWinter => ["雪が深く、井戸まで凍る冬があった", "ひと冬じゅう雪に閉ざされ、薪が尽きかけた", "軒まで雪に埋もれる、厳しい冬になった"][sv].to_string(),
+        Harvest => {
+            if ev.a >= 1100 {
+                "蔵に入りきらぬほどの豊作だった".to_string()
+            } else if ev.a < 680 {
+                format!("刈り入れが例年の{}割にも届かない凶作だった", kanji((ev.a / 100 + 1).clamp(2, 9)))
+            } else if ev.a < 850 {
+                "刈り入れが薄く、蔵が心もとなかった".to_string()
+            } else {
+                "刈り入れは例年並みだった".to_string()
+            }
+        }
+        ShortageBegan => ["蔵が底をつき、どの家も粥を薄くしてしのいだ", "麦が足りなくなり、日に二度の食事が一度になった", "春を待たずに蔵が空になり、皆が腹を空かせた"][sv].to_string(),
+        ShortageEnded => format!("{}続いた食べ物の不足が、ようやく終わった", span_text(ev.a)),
+        Famine => ["飢饉になり、種麦にまで手をつける家が出た", "食べる物が尽き、草の根まで掘って食いつないだ", "ひどい飢饉で、痩せた子らが落ち穂を探して畑を歩いた"][sv].to_string(),
+        Relief => format!("{}から麦を積んだ荷車が届き、皆が救われた", sname(w, SettleId(ev.a.max(0) as u16))),
+        EpidemicBegan => {
+            let origin = if ev.a >= 0 { sname(w, SettleId(ev.a as u16)) } else { "遠くの街道筋".to_string() };
+            match (sv, a.is_some() && a.ix() < w.persons.len()) {
+                (0, true) => format!("{origin}からの道を歩いてきた{}が熱を出し、それから流行り病が広がった", who(a)),
+                (1, _) => format!("{origin}から流行り病が入り、熱に倒れる者が相次いだ"),
+                _ => format!("{origin}の流行り病が、人の行き来について入ってきた"),
+            }
+        }
+        EpidemicEnded => {
+            let span = span_text(ev.b.max(14));
+            if ev.a <= 0 {
+                "流行り病が出たが、死人は出ずに済んだ".to_string()
+            } else {
+                match sv {
+                    0 => format!("流行り病で{}人が亡くなった", kanji(ev.a)),
+                    1 => format!("流行り病が{span}も居すわり、{}人の墓が増えた", kanji(ev.a)),
+                    _ => format!("熱の病が家から家へ移り、{span}のうちに{}人が帰らぬ人となった", kanji(ev.a)),
+                }
+            }
+        }
+        RoadClosed => format!("{}の流行り病を恐れて、道を閉ざした", sname(w, SettleId(ev.a.max(0) as u16))),
+        RoadReopened => {
+            if ev.a == 1 {
+                "道を閉ざしたおかげで、流行り病は入らずに済んだ".to_string()
+            } else {
+                "道を閉ざしたが、流行り病は防げなかった".to_string()
+            }
+        }
+        Cleared => {
+            let how = match st.map(|s| s.terrain) {
+                Some(Terrain::Forest) => "森を伐り拓いて",
+                Some(Terrain::Hill) | Some(Terrain::Mountain) => "斜面を拓いて",
+                _ => "荒れ地を起こして",
+            };
+            format!("皆で{how}、新しい畑を{}枚ひらいた", kanji(ev.a))
+        }
+        Died => {
+            let x = who(a);
+            let age = ev.b;
+            let aged = if age < 13 { format!("まだ{}の", child_age_text(age.max(1))) } else { String::new() };
+            let water = if st.map_or(false, |s| s.terrain == Terrain::Coast) { "海" } else { "川" };
+            match DeathCause::from_code(ev.a) {
+                DeathCause::OldAge => format!("{x}が{}まで生きて、眠るように世を去った", kanji(age)),
+                DeathCause::Illness => format!("{aged}{x}が{}病で亡くなった", if age >= 13 { format!("{}で", kanji(age)) } else { String::new() }),
+                DeathCause::Childbirth => format!("{x}がお産で亡くなり、赤子が遺された"),
+                DeathCause::Hunger => format!("{aged}{x}が飢えて亡くなった"),
+                DeathCause::Cold => format!("{aged}{x}が冬の寒さで亡くなった"),
+                DeathCause::Drowning => format!("{aged}{x}が{water}にのまれて亡くなった"),
+                DeathCause::Fall => format!("{aged}{x}が高い所から落ちて命を落とした"),
+                DeathCause::Mishap => format!("{aged}{x}が不慮の事故で命を落とした"),
+                DeathCause::Plague => format!("{aged}{x}が流行り病で亡くなった"),
+            }
+        }
+        Quarrel => format!("{}と{}が{}のことで仲たがいした", who(a), who(pt), quarrel_topic(ev.a)),
+        Reconciled => format!("{}も口をきかなかった{}と{}が、仲直りした", span_text(ev.a), who(a), who(pt)),
+        Helped => {
+            let what = match ev.a {
+                0 => "火事で焼け出された",
+                1 => "病人を抱えた",
+                2 => "食べる物に困った",
+                _ => "流行り病に倒れた",
+            };
+            format!("{}が、{what}{}の一家を助けた", who(a), who(pt))
+        }
+        SuitRefused => format!("{}と{}の縁組が、{}の反対で流れた", who(a), who(pt), who(th)),
+        WeddingCalledOff => {
+            if ev.reason == Reason::Feud {
+                format!("{}と{}の祝言が、両家の諍いで破談になった", who(a), who(pt))
+            } else {
+                format!("祝言を前に{}が亡くなり、{}がひとり遺された", who(pt), who(a))
+            }
+        }
+        Inherited => {
+            if ev.reason == Reason::Favour && th.is_some() {
+                format!("{}が、{}を差し置いて{}の跡を継いだ", who(a), who(th), w.p(pt).given)
+            } else {
+                format!("{}が{}の跡を継いだ", who(a), w.p(pt).given)
+            }
+        }
+        TakenIn => {
+            if w.p(a).age_on(day) < 16 {
+                format!("親を亡くした{}を、{}が引き取った", w.p(a).given, who(pt))
+            } else {
+                return None;
+            }
+        }
+        Arrived => {
+            if th.is_some() {
+                return None;
+            }
+            let x = w.p(a);
+            let tname = occ_name(Occupation::from_code(ev.b), x.sex);
+            let name = if legend { format!("{}という{tname}", x.given) } else { format!("{tname}の{}", x.given) };
+            if ev.reason == Reason::Custom {
+                format!("{name}が遠方から招かれて来た")
+            } else {
+                format!("{name}が街道の向こうからやって来て住みついた")
+            }
+        }
+        Born => {
+            if ev.a == 1 && ev.b >= 0 {
+                format!("{}の家に双子が生まれた", who(if th.is_some() { th } else { pt }))
+            } else {
+                return None;
+            }
+        }
+        Moved | Left => {
+            if ev.reason == Reason::Feud {
+                format!("{}が、{}との不和がもとで出ていった", who(a), who(th))
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    Some(body)
+}
+
+/// One lore entry in words: (as told in `here` today, the true version when it differs).
+pub fn lore_text(w: &World, here: SettleId, l: &Lore, now: Day) -> (String, Option<String>) {
+    let told = tell(w, here, l, l.var, now, false);
+    let truth = if l.var.op != VarOp::None { Some(tell(w, here, l, Variant::TRUE, now, false)) } else { None };
+    let truth = truth.filter(|t| *t != told);
+    (told, truth)
+}
+
+/// A piece of news as the carrier's listeners repeat it:
+/// 「ダルグラドの町から来た商人のヤナニカの話では、…という。」
+pub fn news_text(w: &World, here: SettleId, l: &Lore, now: Day) -> String {
+    tell(w, here, l, l.var, now, true)
+}
+
+fn tell(w: &World, here: SettleId, l: &Lore, var: Variant, now: Day, by_carrier: bool) -> String {
+    let truth = &w.log.events[l.event.ix()];
+    let ev = lore::apply(var, truth);
+    let v = variant(w, l.event.0 as u64 ^ ((here.0 as u64) << 40), 3);
+    let local = ev.place == here;
+    let legend = l.stage == Stage::Legend;
+    let hk = kind_word(w.s(here));
+    let place = if local { format!("この{hk}で") } else { format!("{}で", sname(w, ev.place)) };
+    let moral = if var.op == VarOp::Moralized { moral_of(&ev, var.n) } else { "" };
+    let body = lore_body(w, &ev, here, legend);
+    // news fresh off the road: who brought it comes first
+    if by_carrier && l.from.is_some() {
+        let carrier = carrier_ref(w, l.via, l.from, here, l.learned);
+        let when = relative_text(l.learned, ev.day);
+        let when = if when == "今日" { "つい先ごろ".to_string() } else { when };
+        let b = body.unwrap_or_else(|| render_event_with(w, &ev, false).trim_end_matches('。').to_string());
+        let far = if l.hops >= 2 { "人づての話だがと断ったうえで、" } else { "" };
+        return match v {
+            0 => format!("{carrier}の話では、{far}{place}{when}、{b}という。{moral}"),
+            1 => format!("{carrier}が伝えたところでは、{far}{place}{when}、{b}そうだ。{moral}"),
+            _ => format!("{carrier}によると、{far}{place}{when}、{b}らしい。{moral}"),
+        };
+    }
+    let body = match body {
+        Some(b) => b,
+        None => {
+            // no lore template: told as the chronicle tells it, while living memory lasts
+            return format!("{}、{}{moral}", relative_text(now, ev.day), render_event_with(w, &ev, !local));
+        }
+    };
+    let age = age_word(w, here, ev.day, now);
+    let pl = if local { String::new() } else { place.clone() };
+    match l.stage {
+        Stage::Living => {
+            let when = relative_text(now, ev.day);
+            if local {
+                format!("{when}、{body}。{moral}")
+            } else {
+                match v {
+                    0 => format!("{when}、{pl}{body}という。{moral}"),
+                    1 => format!("{when}のこと、{pl}{body}そうだ。{moral}"),
+                    _ => format!("{pl}{when}、{body}と聞く。{moral}"),
+                }
+            }
+        }
+        Stage::Hearsay => match v {
+            0 => format!("{age}、{pl}{body}という。{moral}"),
+            1 => format!("{age}のことだが、{pl}{body}そうだ。{moral}"),
+            _ => format!("{age}、{pl}{body}と聞いている。{moral}"),
+        },
+        Stage::Legend => {
+            let pl = if local { format!("この{hk}では、") } else { format!("{}では、", sname(w, ev.place)) };
+            match v {
+                0 => format!("{age}、{pl}{body}と伝えられている。{moral}"),
+                1 => format!("{age}のこと。{pl}{body}と、いまも語り継がれている。{moral}"),
+                _ => format!("古い話である。{age}、{pl}{body}という。{moral}"),
+            }
+        }
     }
 }

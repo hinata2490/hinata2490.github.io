@@ -75,7 +75,14 @@ fn save_load_continue_equals_uninterrupted() {
     call(&mut b, json!({"cmd": "step", "days": 720}));
     assert_eq!(hash(&mut a), hash(&mut b), "save -> load -> continue must equal the uninterrupted run");
     // the indexes rebuilt on load answer queries identically
-    for req in [json!({"cmd": "chronicle", "limit": 50}), json!({"cmd": "scene"}), json!({"cmd": "chronicle", "settlement": 0, "min_sig": 1, "limit": 30})] {
+    for req in [
+        json!({"cmd": "chronicle", "limit": 50}),
+        json!({"cmd": "scene"}),
+        json!({"cmd": "chronicle", "settlement": 0, "min_sig": 1, "limit": 30}),
+        json!({"cmd": "lore", "settlement": 0, "limit": 200}),
+        json!({"cmd": "lore", "settlement": 1, "limit": 200}),
+        json!({"cmd": "wait", "days": 60}),
+    ] {
         assert_eq!(call(&mut a, req.clone()), call(&mut b, req));
     }
 }
@@ -93,8 +100,9 @@ fn looking_changes_nothing() {
         call(&mut s, json!({"cmd": "calendar", "settlement": id, "days": 60}));
         call(&mut s, json!({"cmd": "graveyard", "settlement": id}));
         call(&mut s, json!({"cmd": "people", "settlement": id, "sort": "age"}));
+        call(&mut s, json!({"cmd": "lore", "settlement": id, "limit": 400}));
     }
-    for req in [json!({"cmd": "map"}), json!({"cmd": "chronicle"}), json!({"cmd": "metrics"}), json!({"cmd": "search", "text": "ア"}), json!({"cmd": "person", "id": 100})] {
+    for req in [json!({"cmd": "map"}), json!({"cmd": "chronicle"}), json!({"cmd": "metrics"}), json!({"cmd": "search", "text": "ア"}), json!({"cmd": "person", "id": 100}), json!({"cmd": "knows", "person": 100, "event": 500})] {
         call(&mut s, req);
     }
     assert_eq!(before, hash(&mut s), "queries must not touch the state");

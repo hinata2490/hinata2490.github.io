@@ -10,6 +10,8 @@ use crate::events::*;
 use crate::households;
 use crate::ids::*;
 use crate::life;
+use crate::lore;
+use crate::mind;
 use crate::model::*;
 use crate::num::approach;
 use crate::purposes as P;
@@ -31,6 +33,8 @@ pub const KEEPING: i32 = 80;
 pub const SHORTAGE_WEEKS: i32 = 6;
 /// ...and ends above this many.
 pub const RELIEVED_WEEKS: i32 = 12;
+/// A shortage that has lasted this long with the stores nearly empty is a famine.
+pub const FAMINE_DAYS: i32 = 50;
 /// Transport loss per route day (percent).
 pub const LOSS_PER_DAY: i32 = 3;
 
@@ -221,14 +225,21 @@ fn earnings(p: &Person, quality: i32, prosperity: i32, plots: i32) -> i32 {
 pub fn new_year(w: &mut World) {
     let year = year_of(w.day);
     let seed = w.seed;
-    let region = Rng::keyed(seed, 0, year as i64, P::WEATHER_REGION).below(1000);
-    let regional = match region {
+    let draw = |y: i32| match Rng::keyed(seed, 0, y as i64, P::WEATHER_REGION).below(1000) {
         0..=239 => Weather::Good,
         240..=799 => Weather::Normal,
         800..=939 => Weather::Poor,
         940..=969 => Weather::Drought,
         _ => Weather::LongRain,
     };
+    // Bad years come in pairs: after a year of drought or rain over the whole
+    // region, the next is often no better (one year back only: no long chains).
+    let mut regional = draw(year);
+    let before = draw(year - 1);
+    let second_year = matches!(before, Weather::Drought | Weather::LongRain) && Rng::keyed(seed, 0, year as i64, P::DEARTH).permille(450);
+    if second_year {
+        regional = before;
+    }
     let hard_winter_year = Rng::keyed(seed, 0, year as i64, P::WINTER).permille(70);
     for i in 0..w.settlements.len() {
         let s = SettleId::from_ix(i);
@@ -237,7 +248,7 @@ pub fn new_year(w: &mut World) {
         // local variation: a neighbouring valley may fare a little differently
         let mut weather = regional;
         let mut local = Rng::keyed(seed, i as u64, year as i64, P::WEATHER_LOCAL);
-        if local.permille(180) {
+        if local.permille(if second_year { 60 } else { 180 }) {
             weather = match regional {
                 Weather::Drought | Weather::LongRain => Weather::Poor,
                 Weather::Poor | Weather::Good => Weather::Normal,
@@ -312,7 +323,9 @@ pub fn new_year(w: &mut World) {
         let cap = compute_capacity(w, s);
         w.sm(s).capacity = cap;
         fill_vacancies(w, s, true);
+        lore::yearly(w, s);
     }
+    lore::plan_year(w);
 }
 
 /// Last day of the year: the yearly history row.
@@ -387,11 +400,17 @@ fn eat(w: &mut World, s: SettleId) {
                 let by_harvest = st.last_harvest.is_some() && w.log.events[st.last_harvest.ix()].day >= since;
                 let cause = if by_harvest { st.last_harvest } else { st.last_relief };
                 let reason = if by_harvest { Reason::None } else { Reason::Relief };
-                let ev = w.ev(EventKind::ShortageEnded, s).sig(3).a(day - since).reason(reason).cause(cause).cause(st.shortage_event);
+                let ev = w.ev(EventKind::ShortageEnded, s).sig(3).a(day - since).b(st.famine_event.is_some() as i32).reason(reason).cause(cause).cause(st.shortage_event);
                 w.commit(ev);
                 let st = w.sm(s);
                 st.shortage_since = None;
                 st.shortage_event = EventId::NONE;
+                st.famine_event = EventId::NONE;
+            } else if st.famine_event.is_none() && day - since >= FAMINE_DAYS && weeks < 3 {
+                // The stores are all but empty and no end in sight: hunger in earnest.
+                let ev = w.ev(EventKind::Famine, s).sig(4).a(day - since).reason(Reason::Hunger).cause(st.shortage_event);
+                let id = w.commit(ev);
+                w.sm(s).famine_event = id;
             }
         }
     }
@@ -469,10 +488,13 @@ fn harvest(w: &mut World, s: SettleId) {
 }
 
 fn monthly(w: &mut World, s: SettleId) {
-    // Grain bought from beyond the map (towns).
-    let import = w.s(s).import / 12;
+    // Grain bought from beyond the map (towns): scarce and dear in a year
+    // when the whole region's weather has failed.
+    let dear = matches!(w.s(s).weather, Weather::Drought | Weather::LongRain) && w.s(s).weather_event.is_some();
+    let import = w.s(s).import / 12 * if dear { 55 } else { 100 } / 100;
     w.sm(s).food += import;
     relief(w, s);
+    hard_times_help(w, s);
     // Prosperity drifts toward what food security, the last harvest and the
     // purses of the households justify.
     let weeks = weeks_of_food(w, s);
@@ -495,6 +517,25 @@ fn monthly(w: &mut World, s: SettleId) {
     w.sm(s).prosperity = p as i16;
     immigration(w, s);
     fill_vacancies(w, s, false);
+}
+
+/// In a shortage the poorest houses go under first; each month one of them
+/// may find a neighbour who shares what they have.
+fn hard_times_help(w: &mut World, s: SettleId) {
+    let st = w.s(s);
+    if st.shortage_since.is_none() || st.households.is_empty() {
+        return;
+    }
+    let mut rng = Rng::keyed(w.seed, s.0 as u64, w.day as i64, P::HELPER);
+    let n = st.households.len();
+    let start = rng.below(n as u32) as usize;
+    let poor = (0..n).map(|k| st.households[(start + k) % n]).find(|&h| wealth_class(w, h) == 0 && w.h(h).members.len() >= 2 && w.present(w.h(h).head));
+    let Some(h) = poor else { return };
+    let head = w.h(h).head;
+    let cause = if st.famine_event.is_some() { st.famine_event } else { st.shortage_event };
+    if let Some(helper) = mind::pick_helper(w, head) {
+        mind::help(w, helper, head, 2, cause);
+    }
 }
 
 /// Neighbours with grain to spare send some to a settlement that is running out.
@@ -622,5 +663,11 @@ pub fn fire(w: &mut World, s: SettleId) {
     let head = w.h(h).head;
     w.hm(h).wealth -= loss;
     let ev = w.ev(EventKind::Fire, s).sig(3).actor(head).a(loss).b(h.0 as i32).reason(Reason::Chance);
-    w.commit(ev);
+    let burned = w.commit(ev);
+    // a neighbour takes the burnt-out family in hand
+    if w.present(head) {
+        if let Some(helper) = mind::pick_helper(w, head) {
+            mind::help(w, helper, head, 0, burned);
+        }
+    }
 }

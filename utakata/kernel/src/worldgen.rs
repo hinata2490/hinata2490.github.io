@@ -48,6 +48,7 @@ pub fn generate_with(seed: u64, preroll_years: i32) -> World {
         queue: BTreeMap::new(),
         phase: vec![Vec::new(); 6],
         player: Player { loc: SettleId(0), arrived: 0, travelling: None, met: Vec::new() },
+        tally: Default::default(),
     };
     lay_out(&mut w);
     endow(&mut w);
@@ -98,6 +99,14 @@ fn blank_settlement(id: SettleId, name: String, kind: SettleKind, x: i32, y: i32
         year_deaths: 0,
         year_marriages: 0,
         history: Vec::new(),
+        lore: Vec::new(),
+        last_kind: Vec::new(),
+        plague_until: -1,
+        plague_event: EventId::NONE,
+        plague_immune_until: -1,
+        closed_until: -1,
+        closed_event: EventId::NONE,
+        famine_event: EventId::NONE,
     }
 }
 

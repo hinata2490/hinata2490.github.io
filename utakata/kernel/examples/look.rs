@@ -31,15 +31,47 @@ fn main() {
             println!("-- これから --");
             for c in &sc.upcoming { println!("  {}（{}）{}", c.date, c.in_days, c.text); }
             println!("-- 見かけた人 --");
-            for p in &sc.people { println!("  {}（{}）: {}", p.label, p.age, p.line); }
+            for i in &sc.heard { println!("  [聞こえてきた] {}", i.text); }
+            for p in &sc.people { println!("  {}（{}）[{}]: {}", p.label, p.age, p.kind, p.line); }
             println!("  (items: {})", sc.notable_count);
         }
         let news = scene::news_between(&w, s, w.day - 60, w.day);
         println!("\n-- この六十日に耳に入ったこと（{}件）--", news.len());
-        for x in news.iter().filter(|x| !x.local).take(12) { println!("  [{}日遅れ] {}", x.heard - x.day, x.text); }
+        for x in news.iter().filter(|x| !x.local).take(16) { println!("  [{}日遅れ] {}", x.heard - x.day, x.text); }
         let (total, graves) = scene::graveyard(&w, s, 0, 6);
         println!("\n-- 墓地（{}基）--", total);
         for g in graves { println!("  {}（{}、享年{}）{}", g.name, g.years, g.age, g.epitaph); }
+    }
+    if what == "lore" {
+        w.step(360 * args.get(4).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0));
+        println!("\n=== {} が語ること（{}）===", narrate::sname_long(&w, s), narrate::date_text(w.day));
+        let mut ls: Vec<_> = w.s(s).lore.iter().collect();
+        ls.sort_by_key(|l| (std::cmp::Reverse(l.stage), std::cmp::Reverse(l.strength), l.event));
+        for l in ls {
+            let ev = w.log.get(l.event).unwrap();
+            let (text, truth) = narrate::lore_text(&w, s, l, w.day);
+            println!("[{:?} {:>3} {:?} hops{}] 〈{}〉 {}", l.stage, l.strength, l.var.op, l.hops, narrate::age_label(&w, s, ev.day, w.day), text);
+            if let Some(t) = truth { println!("        ほんとうは: {t}"); }
+        }
+        return;
+    }
+    if what == "ties" {
+        w.step(360 * args.get(4).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0));
+        let mut shown = 0;
+        for &r in &w.s(s).residents {
+            let p = w.p(r);
+            let feud = p.ties.iter().any(|t| utakata_kernel::mind::mods_sum(&w, r, t.who) <= -30);
+            let friend = p.ties.iter().any(|t| utakata_kernel::mind::mods_sum(&w, r, t.who) >= 30 && !w.is_kin(r, t.who));
+            if !(feud && friend) || w.age(r) < 35 { continue; }
+            println!("\n--- {}（{}） ---", narrate::person_ref(&w, r, narrate::RefStyle::Trade, w.day), w.age(r));
+            for t in narrate::ties_text(&w, r, 6) {
+                println!("  ◇ {}：{} ── {}", narrate::full_name(&w, t.who), t.feeling, t.because);
+            }
+            for line in narrate::biography(&w, r) { println!("{line}"); }
+            shown += 1;
+            if shown >= 4 { break; }
+        }
+        return;
     }
     if what == "chronicle" || what == "all" {
         w.step(360 * 10);

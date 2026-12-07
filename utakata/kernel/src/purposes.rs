@@ -49,3 +49,22 @@ pub const EVENT_SLOT: u32 = 59; // event, day: time of day
 pub const TEXT_VARIANT: u32 = 60; // event / person: which phrasing
 pub const SCENE_PEOPLE: u32 = 61; // settlement, day: who is seen about
 pub const SCENE_LINE: u32 = 62; // person, day: which routine line
+
+// --- M1b: minds, carriers, lore, the fever (append-only) -------------------------
+pub const SOCIAL: u32 = 70; // person, day: does a small act between people happen, and which
+pub const HELPER: u32 = 71; // the helped, day: who comes to help
+pub const WITNESS: u32 = 72; // event index, day: who happened to see it
+pub const MASTER_BOND: u32 = 73; // apprentice, 0: how master and apprentice got on
+pub const INLAW: u32 = 74; // the one marrying in, day: how the in-laws take to them
+pub const DISPUTE: u32 = 75; // groom, day: do the houses fall out before the wedding
+pub const HEIR: u32 = 76; // household, day: tie-break in naming an heir
+pub const TRIPS: u32 = 77; // route / settlement, year: the year's rounds and errands
+pub const CARRIER: u32 = 78; // settlement pair, day: who makes the trip
+pub const LORE_MUTATE: u32 = 79; // event x settlement, year / day: does the story change, and how
+pub const EPIDEMIC: u32 = 80; // 0, year: does the fever come, where and when
+pub const CONTAGION: u32 = 81; // settlement pair, day: does a carrier bring the fever
+pub const ROAD: u32 = 82; // settlement, day: does a place shut its roads
+pub const DEARTH: u32 = 83; // 0, year: does a bad year drag on into the next
+pub const BYNAME: u32 = 84; // person, 0: which by-name
+pub const KIN_VISIT: u32 = 85; // settlement, day: who goes visiting
+pub const HEALER: u32 = 86; // patient, day: which healer tends

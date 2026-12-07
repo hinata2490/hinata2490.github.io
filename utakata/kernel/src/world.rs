@@ -7,7 +7,7 @@ use crate::model::*;
 use crate::purposes as P;
 use crate::rng::Rng;
 use crate::time::*;
-use crate::{economy, households, life};
+use crate::{economy, households, life, lore, mind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -17,6 +17,26 @@ pub const PREROLL_YEARS: i32 = 150;
 pub const ERA_OFFSET: i32 = 301;
 /// A week is six days: every person has one life tick per week.
 pub const WEEK: i32 = 6;
+
+/// Running counts of decisions that ties took part in. Not saved, never read
+/// by the simulation: the behavioural tests and the soak report read them.
+#[derive(Clone, Debug, Default)]
+pub struct Tally {
+    /// Courtships that came to the question of consent, by how the two houses
+    /// stood (0 at odds, 1 on good terms, 2 nothing between them): [asked, betrothed].
+    pub courtships: [[u32; 2]; 3],
+    pub called_off: u32,
+    /// Times a helper was chosen; how often they already thought well of the
+    /// one in need; candidates looked at, and how many of those thought well.
+    pub help_picks: u32,
+    pub help_warm: u32,
+    pub help_cands: u32,
+    pub help_cands_warm: u32,
+    /// Opinion modifiers written, by `Why` (index = position in `Why::ALL`).
+    pub why: [u32; 20],
+    /// Retellings that changed a story, by `VarOp` (index = position in `VarOp::ALL`).
+    pub ops: [u32; 6],
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct World {
@@ -38,6 +58,8 @@ pub struct World {
     /// Living residents by life-tick phase (`id % 6`), ascending ids.
     pub phase: Vec<Vec<PersonId>>,
     pub player: Player,
+    #[serde(skip)]
+    pub tally: Tally,
 }
 
 impl World {
@@ -70,7 +92,8 @@ impl World {
     /// Alive and in the region.
     #[inline]
     pub fn present(&self, id: PersonId) -> bool {
-        id.is_some() && self.persons[id.ix()].present()
+        // (an id with no record behind it — `lore::UNKNOWN_TRAVELLER` — is nobody present)
+        self.persons.get(id.ix()).map_or(false, |p| p.present())
     }
     /// Age in whole years today (or at death).
     pub fn age(&self, id: PersonId) -> i32 {
@@ -96,8 +119,11 @@ impl World {
     }
 
     /// The ONLY way to append to the log: assigns the id, checks the causes,
-    /// picks a time of day, appends, and pushes the id onto the life trace of
-    /// everyone taking part.
+    /// picks a time of day, notes who saw it, appends, and pushes the id onto
+    /// the life trace of everyone taking part. Then those who know of it at
+    /// once make of it what they will (`mind::react`), the place takes it into
+    /// its lore if it is worth telling (`lore::note`), and somebody who has
+    /// just moved tells the news of where they came from.
     pub fn commit(&mut self, mut ev: Event) -> EventId {
         let id = EventId::from_ix(self.log.events.len());
         ev.id = id;
@@ -111,13 +137,24 @@ impl World {
         if ev.slot == SLOT_AUTO {
             ev.slot = default_slot(self.seed, &ev);
         }
+        let rarity = lore::rarity(self, &ev);
+        lore::promote(self, &mut ev, rarity);
+        if ev.witnesses.is_empty() {
+            ev.witnesses = mind::witnesses_for(self, &ev, id.ix());
+        }
         let people = [ev.actor, ev.patient, ev.third];
         for (i, &p) in people.iter().enumerate() {
-            if p.is_some() && !people[..i].contains(&p) {
+            if p.is_some() && p != lore::UNKNOWN_TRAVELLER && !people[..i].contains(&p) {
                 self.persons[p.ix()].life.push(id);
             }
         }
+        let moved = if ev.kind == EventKind::Moved && ev.sig >= 1 && ev.a >= 0 { Some((ev.actor, SettleId(ev.a as u16), ev.place)) } else { None };
         self.log.push(ev);
+        mind::react(self, id);
+        lore::note(self, id, rarity);
+        if let Some((who, from, to)) = moved {
+            lore::mover_brings(self, who, from, to);
+        }
         id
     }
 
@@ -151,6 +188,14 @@ impl World {
                     Scheduled::WeatherShows(s) => economy::weather_shows(self, s),
                     Scheduled::WinterBites(s) => economy::winter_bites(self, s),
                     Scheduled::Fire(s) => economy::fire(self, s),
+                    Scheduled::TripOut(home, dest, kind) => lore::trip_out(self, home, dest, kind),
+                    Scheduled::TripBack(c, home, from) => lore::trip_back(self, c, home, from),
+                    Scheduled::KinVisit(s) => lore::kin_visit(self, s),
+                    Scheduled::VisitArrives(v, host) => lore::visit_arrives(self, v, host),
+                    Scheduled::Outbreak(s) => lore::outbreak(self, s),
+                    Scheduled::EpidemicEnds(s) => lore::epidemic_ends(self, s),
+                    Scheduled::RoadReopens(s) => lore::road_reopens(self, s),
+                    Scheduled::Dispute(m, f) => households::dispute(self, m, f),
                 }
             }
         }
@@ -187,6 +232,9 @@ impl World {
         for &pid in &ids {
             if self.persons[pid.ix()].present() {
                 life::life_tick(self, pid);
+                if self.persons[pid.ix()].present() {
+                    mind::social_tick(self, pid);
+                }
             }
         }
         ids.retain(|&pid| self.persons[pid.ix()].present());
@@ -326,6 +374,10 @@ fn default_slot(seed: u64, ev: &Event) -> u8 {
         Married | CameOfAge | Betrothed | FinishedApprenticeship | Arrived => pick([10, 55, 35, 0]),
         FellIll | TookToBed | Recovered | BeganToFail => pick([35, 20, 30, 15]),
         Fire | Flood => pick([10, 10, 30, 50]),
+        Visited | KinVisit | Reconciled | WordCame => pick([15, 40, 40, 5]),
+        Gift | Taught | Inseparable | SuitRefused => pick([20, 50, 30, 0]),
+        LentHand | MerchantCame | RoadClosed | RoadReopened => pick([60, 35, 5, 0]),
+        Quarrel => pick([25, 35, 35, 5]),
         Frost => 0,
         _ => pick([40, 40, 20, 0]),
     }

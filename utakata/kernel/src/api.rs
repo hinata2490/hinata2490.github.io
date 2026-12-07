@@ -6,12 +6,21 @@
 //! Commands (all take `{"cmd": "<name>", ...}`):
 //! `ping`, `new`, `step`, `summary`, `map`, `settlement`, `people`, `person`,
 //! `chronicle`, `search`, `state_hash`, `save`, `load`, `metrics`,
-//! `calendar`, `travel`, `wait`, `scene`, `graveyard`.
+//! `calendar`, `travel`, `wait`, `scene`, `graveyard`, `lore`, `knows`.
 //! Shapes are additive-only: fields may be added later, never changed.
+//!
+//! M1b additions (all additive): `lore {settlement?, limit?, stage?}` — what
+//! a place tells, each entry as told there, with the carrier who brought it
+//! and (for debugging / the Observatory) the truth when the telling differs;
+//! `knows {person, event}` — the pure knowledge query; `person` gains `ties`,
+//! `late_spouse`, `byname`; `scene.heard[]` and `wait.news[]` items gain
+//! `via {person, from}` and `stage`; `scene.people[]` gains `kind`, `with`,
+//! `event`; `metrics` gains `m1b`.
 
 use crate::economy;
 use crate::events::{Event, EventKind};
 use crate::ids::*;
+use crate::lore;
 use crate::metrics;
 use crate::model::*;
 use crate::narrate::{self as n, RefStyle};
@@ -64,7 +73,7 @@ impl Session {
             "ping" => return json!({ "ok": true, "kernel": "utakata", "api": API_VERSION }),
             "new" => self.cmd_new(req),
             "load" => self.cmd_load(req),
-            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" => match self.world.as_mut() {
+            "step" | "summary" | "map" | "settlement" | "people" | "person" | "chronicle" | "search" | "state_hash" | "save" | "metrics" | "calendar" | "travel" | "wait" | "scene" | "graveyard" | "lore" | "knows" => match self.world.as_mut() {
                 None => Err("no world yet: send {\"cmd\":\"new\",\"seed\":1} first".to_string()),
                 Some(w) => match cmd {
                     "step" => cmd_step(w, req),
@@ -82,6 +91,8 @@ impl Session {
                     "travel" => cmd_travel(w, req),
                     "wait" => cmd_wait(w, req),
                     "scene" => cmd_scene(w, req),
+                    "lore" => cmd_lore(w, req),
+                    "knows" => cmd_knows(w, req),
                     _ => cmd_graveyard(w, req),
                 },
             },
@@ -264,6 +275,7 @@ fn cause_key(c: DeathCause) -> &'static str {
         DeathCause::Drowning => "drowning",
         DeathCause::Fall => "fall",
         DeathCause::Mishap => "mishap",
+        DeathCause::Plague => "plague",
     }
 }
 
@@ -277,6 +289,7 @@ fn cause_name(c: DeathCause) -> &'static str {
         DeathCause::Drowning => "水の事故",
         DeathCause::Fall => "転落",
         DeathCause::Mishap => "不慮の事故",
+        DeathCause::Plague => "流行り病",
     }
 }
 
@@ -670,6 +683,11 @@ fn cmd_person(w: &World, req: &Value) -> Result<Value, String> {
     put("mother", pref(w, p.mother));
     put("father", pref(w, p.father));
     put("spouse", pref(w, p.spouse));
+    // the husband or wife they buried (null while the spouse lives, or if they never married / married again)
+    put("late_spouse", if p.spouse.is_none() { pref(w, p.late_spouse) } else { Value::Null });
+    put("byname", if p.byname.is_empty() { Value::Null } else { json!(p.byname) });
+    let ties: Vec<Value> = n::ties_text(w, id, 6).into_iter().map(|t| json!({ "who": pref(w, t.who), "feeling": t.feeling, "because": t.because })).collect();
+    put("ties", json!(ties));
     put("betrothed", betrothed);
     put("children", prefs(w, &p.children));
     put("siblings", prefs(w, &w.siblings(id)));
@@ -769,7 +787,18 @@ fn cmd_metrics(w: &World, req: &Value) -> Value {
     let default_from = if w.day - w.play_start >= 30 * DAYS_PER_YEAR { w.play_start } else { w.day - 60 * DAYS_PER_YEAR };
     let from = opt_int(req, "from_day").ok().flatten().map(|d| d as i32).unwrap_or(default_from).clamp(0, w.day);
     let m = metrics::metrics(w, from);
-    json!({ "metrics": m, "report": metrics::report(&m), "band_failures": metrics::band_failures(&m) })
+    let t = &w.tally;
+    // decisions that ties took part in, counted since this session built or loaded the world (not saved)
+    let m1b = json!({
+        "courtships": { "at_odds": t.courtships[0], "good_terms": t.courtships[1], "neutral": t.courtships[2] },
+        "weddings_called_off_in_dispute": t.called_off,
+        "helpers": { "picked": t.help_picks, "picked_warm": t.help_warm, "candidates": t.help_cands, "candidates_warm": t.help_cands_warm },
+        "why": t.why,
+        "retellings": t.ops,
+        "lore_entries": w.settlements.iter().map(|s| s.lore.len()).sum::<usize>(),
+        "ties": w.persons.iter().filter(|p| p.present()).map(|p| p.ties.len()).sum::<usize>(),
+    });
+    json!({ "metrics": m, "report": metrics::report(&m), "band_failures": metrics::band_failures(&m), "m1b": m1b })
 }
 
 fn cmd_calendar(w: &World, req: &Value) -> Result<Value, String> {
@@ -785,6 +814,84 @@ fn scene_json(w: &World, s: SettleId) -> Value {
 fn cmd_scene(w: &World, req: &Value) -> Result<Value, String> {
     let s = settle_or_here(w, req, "settlement")?;
     Ok(scene_json(w, s))
+}
+
+/// What a place tells: its lore, strongest first within each stage (legends,
+/// then hearsay, then living memory).
+fn cmd_lore(w: &World, req: &Value) -> Result<Value, String> {
+    let s = settle_or_here(w, req, "settlement")?;
+    let limit = opt_int(req, "limit")?.unwrap_or(40).clamp(1, 400) as usize;
+    let only = match req.get("stage").and_then(Value::as_str) {
+        None => None,
+        Some("living") => Some(Stage::Living),
+        Some("hearsay") => Some(Stage::Hearsay),
+        Some("legend") => Some(Stage::Legend),
+        Some(other) => return Err(format!("unknown stage \"{other}\" (living, hearsay, legend)")),
+    };
+    let now = w.day;
+    let st = w.s(s);
+    let mut entries: Vec<&Lore> = st.lore.iter().filter(|l| only.map_or(true, |o| l.stage == o)).collect();
+    entries.sort_by_key(|l| (std::cmp::Reverse(l.stage), std::cmp::Reverse(l.strength), l.event));
+    let count = |x: Stage| st.lore.iter().filter(|l| l.stage == x).count();
+    let rows: Vec<Value> = entries
+        .iter()
+        .take(limit)
+        .map(|l| {
+            let ev = &w.log.events[l.event.ix()];
+            let (text, truth) = n::lore_text(w, s, l, now);
+            let told = lore::apply(l.var, ev);
+            json!({
+                "event": ev.id.0,
+                "kind": scene::kind_key(ev.kind),
+                "day": ev.day,
+                "date": n::date_text(ev.day),
+                "age": n::age_label(w, s, ev.day, now),
+                "place": sid(ev.place),
+                "place_name": if ev.place.is_some() { Value::String(n::sname(w, ev.place)) } else { Value::Null },
+                "stage": scene::stage_key(l.stage),
+                "strength": l.strength,
+                "text": text,
+                "local": l.from.is_none(),
+                "learned_day": l.learned,
+                "via": scene::via_of(w, l),
+                "hops": l.hops,
+                "variant": variant_key(l.var.op),
+                "changed": lore::changed_fields(l.var.op, ev.kind),
+                "truth": truth,
+                "actors": told.people().filter(|&p| p != lore::UNKNOWN_TRAVELLER).map(|p| p.0).collect::<Vec<u32>>(),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "settlement": s.0,
+        "name": n::sname(w, s),
+        "day": now,
+        "date": n::date_text(now),
+        "total": entries.len(),
+        "counts": { "living": count(Stage::Living), "hearsay": count(Stage::Hearsay), "legend": count(Stage::Legend) },
+        "entries": rows,
+    }))
+}
+
+fn variant_key(op: VarOp) -> &'static str {
+    match op {
+        VarOp::None => "none",
+        VarOp::NumberDrift => "number_drift",
+        VarOp::CauseSwap => "cause_swap",
+        VarOp::WhoSwap => "who_swap",
+        VarOp::PlaceLocal => "place_local",
+        VarOp::Moralized => "moralized",
+    }
+}
+
+/// Whether a person knows of an event (pure; see `lore::knows`).
+fn cmd_knows(w: &World, req: &Value) -> Result<Value, String> {
+    let p = person_arg(w, need_int(req, "person")?)?;
+    let e = need_int(req, "event")?;
+    if e < 0 || e as usize >= w.log.len() {
+        return Err(format!("no event {e}"));
+    }
+    Ok(json!({ "person": p.0, "event": e, "knows": lore::knows(w, p, EventId(e as u32)) }))
 }
 
 fn cap_news(mut news: Vec<scene::News>) -> (Vec<scene::News>, usize) {

@@ -6,6 +6,7 @@ use crate::economy;
 use crate::events::*;
 use crate::ids::*;
 use crate::life;
+use crate::mind;
 use crate::model::*;
 use crate::names;
 use crate::purposes as P;
@@ -64,9 +65,14 @@ pub fn create_person(w: &mut World, np: NewPerson, h: HouseId) -> PersonId {
         pregnancy: None,
         last_birth: i32::MIN / 2,
         life: Vec::new(),
+        late_spouse: PersonId::NONE,
+        byname: String::new(),
+        ties: Vec::new(),
+        beliefs: Vec::new(),
     });
     insert_sorted(&mut w.hm(h).members, id);
     w.enlist(id);
+    names::ensure_distinct(w, id);
     id
 }
 
@@ -92,6 +98,7 @@ pub fn attach(w: &mut World, p: PersonId, h: HouseId) {
         remove_sorted(&mut w.sm(from).residents, p);
         insert_sorted(&mut w.sm(to).residents, p);
         w.pm(p).home = to;
+        names::ensure_distinct(w, p);
     }
     insert_sorted(&mut w.hm(h).members, p);
     w.pm(p).household = h;
@@ -137,10 +144,15 @@ fn dependents(w: &World, parent: PersonId) -> Vec<PersonId> {
     w.p(parent).children.iter().copied().filter(|&c| w.present(c) && w.p(c).household == h && w.p(c).age_on(day) < 16 && w.p(c).spouse.is_none()).collect()
 }
 
-fn find_guardian(w: &World, child: PersonId, cause: EventId) -> Option<PersonId> {
+/// Who takes an orphan in, and why: (guardian, reason, the dead parent whose
+/// friend the guardian was). Nearest kin first, by custom; among kin of the
+/// same degree the one who thought best of the dead parent; failing kin, a
+/// friend of the dead; failing that, whichever house has room.
+fn find_guardian(w: &World, child: PersonId, gone: PersonId) -> Option<(PersonId, Reason, PersonId)> {
     let day = w.day;
     let here = w.p(child).home;
     let fit = |g: PersonId| w.present(g) && w.p(g).age_on(day) >= 18 && !matches!(w.p(g).health, Health::Bedridden { .. });
+    let regard = |g: PersonId| mind::mods_sum(w, g, gone) + mind::mods_sum(w, gone, g);
     // nearest kin first: grown siblings, grandparents, uncles and aunts
     let mut tiers: Vec<Vec<PersonId>> = vec![Vec::new(), Vec::new(), Vec::new()];
     tiers[0] = w.siblings(child);
@@ -150,17 +162,39 @@ fn find_guardian(w: &World, child: PersonId, cause: EventId) -> Option<PersonId>
             tiers[2].extend(w.siblings(par));
         }
     }
-    for tier in &tiers {
-        let mut c: Vec<PersonId> = tier.iter().copied().filter(|&g| fit(g)).collect();
-        c.sort_by_key(|&g| (w.p(g).home != here, w.p(g).born, g));
-        if let Some(&g) = c.first() {
-            return Some(g);
+    let best_of = |tier: &Vec<PersonId>, at_home: bool| -> Option<PersonId> {
+        let mut c: Vec<PersonId> = tier.iter().copied().filter(|&g| fit(g) && (w.p(g).home == here) == at_home).collect();
+        c.sort_by_key(|&g| (regard(g) <= -20, std::cmp::Reverse(regard(g).max(0) / 15), w.p(g).born, g));
+        c.first().copied()
+    };
+    // those who stood close to the dead parent, here at home
+    let mut friends: Vec<(i32, PersonId)> = w.p(gone).ties.iter().map(|t| t.who).filter(|&g| fit(g) && w.p(g).home == here && w.p(g).household != w.p(child).household && !w.is_kin(child, g)).map(|g| (mind::mods_sum(w, g, gone).min(mind::mods_sum(w, gone, g) + 10), g)).filter(|x| x.0 >= 15).collect();
+    friends.sort_by_key(|&(v, g)| (std::cmp::Reverse(v), g));
+    let friend = |at_least: i32| friends.first().filter(|x| x.0 >= at_least).map(|x| x.1);
+    // a grown brother or sister, a grandparent in the same place
+    for tier in &tiers[..2] {
+        if let Some(g) = best_of(tier, true) {
+            return Some((g, Reason::Kin, PersonId::NONE));
         }
+    }
+    // a close friend of the dead, before an uncle or kin a road away: the child stays among its own
+    if let Some(g) = friend(25) {
+        return Some((g, Reason::Friendship, gone));
+    }
+    if let Some(g) = best_of(&tiers[2], true) {
+        return Some((g, Reason::Kin, PersonId::NONE));
+    }
+    for tier in &tiers {
+        if let Some(g) = best_of(tier, false) {
+            return Some((g, Reason::Kin, PersonId::NONE));
+        }
+    }
+    if let Some(g) = friend(15) {
+        return Some((g, Reason::Friendship, gone));
     }
     // otherwise a household of the settlement (then anywhere) takes the child in
     let mut rng = Rng::keyed(w.seed, child.0 as u64, w.day as i64, P::GUARDIAN);
     let salt = rng.next_u32() as usize;
-    let _ = cause;
     let pick = |s: &Settlement| -> Option<PersonId> {
         let n = s.households.len();
         let mut best: Option<(usize, PersonId)> = None;
@@ -175,7 +209,7 @@ fn find_guardian(w: &World, child: PersonId, cause: EventId) -> Option<PersonId>
         }
         best.map(|(_, g)| g)
     };
-    pick(w.s(here)).or_else(|| w.settlements.iter().find_map(pick))
+    pick(w.s(here)).or_else(|| w.settlements.iter().find_map(pick)).map(|g| (g, Reason::Custom, PersonId::NONE))
 }
 
 /// The head `gone` has left the household (died, or moved out on marrying):
@@ -214,7 +248,7 @@ pub fn settle_household(w: &mut World, h: HouseId, gone: PersonId, why: Reason, 
         // otherwise by a household of the settlement.
         let mut first = true;
         for &child in &members {
-            let Some(g) = find_guardian(w, child, cause) else {
+            let Some((g, reason, friend_of)) = find_guardian(w, child, gone) else {
                 // Nobody left anywhere to take the child in (a dying world): the eldest keeps the house.
                 w.hm(h).head = members[0];
                 return;
@@ -230,8 +264,7 @@ pub fn settle_household(w: &mut World, h: HouseId, gone: PersonId, why: Reason, 
                 }
                 first = false;
             }
-            let reason = if w.is_kin(child, g) { Reason::Kin } else { Reason::Custom };
-            let ev = w.ev(EventKind::TakenIn, to).actor(child).patient(g).a(settle.0 as i32).b(to.0 as i32).sig(2).reason(reason).cause(cause);
+            let ev = w.ev(EventKind::TakenIn, to).actor(child).patient(g).third(friend_of).a(settle.0 as i32).b(to.0 as i32).sig(2).reason(reason).cause(cause);
             w.commit(ev);
         }
         dissolve(w, h, gone, reason_gone, cause);
@@ -243,13 +276,37 @@ pub fn settle_household(w: &mut World, h: HouseId, gone: PersonId, why: Reason, 
         c.sort_by_key(|&x| (w.p(x).born, x));
         c.first().copied()
     };
+    let mut passed_over = PersonId::NONE;
+    let mut favour = EventId::NONE;
     let heir = if died && adults.contains(&spouse) {
         spouse
     } else {
         let mut kids: Vec<PersonId> = adults.iter().copied().filter(|&a| w.p(gone).children.contains(&a)).collect();
         let mut kin: Vec<PersonId> = adults.iter().copied().filter(|&a| w.is_kin(gone, a)).collect();
         let mut all = adults.clone();
-        eldest(&mut kids).or_else(|| eldest(&mut kin)).or_else(|| eldest(&mut all)).unwrap()
+        // how the one who is gone looked on each (their own child's spouse counts for the child)
+        let regard = |x: PersonId| {
+            let sp = w.p(x).spouse;
+            mind::mods_sum(w, gone, x) + if sp.is_some() && w.p(sp).household == h { mind::mods_sum(w, gone, sp) } else { 0 }
+        };
+        match eldest(&mut kids) {
+            Some(first) => {
+                // by custom the eldest; but a head may name another child over one they had fallen out with
+                let best = kids.iter().copied().max_by_key(|&k| (regard(k), std::cmp::Reverse(w.p(k).born), std::cmp::Reverse(k))).unwrap();
+                if died && best != first && regard(best) >= regard(first) + 15 {
+                    passed_over = first;
+                    favour = mind::tie(w, gone, first).and_then(mind::chief_mod).filter(|m| m.v < 0).or_else(|| mind::tie(w, gone, best).and_then(mind::chief_mod)).map_or(EventId::NONE, |m| m.ev);
+                    best
+                } else {
+                    first
+                }
+            }
+            // then the eldest grown kin; then whoever under the roof stood closest to the one who is gone
+            None => eldest(&mut kin).unwrap_or_else(|| {
+                all.sort_by_key(|&x| (std::cmp::Reverse(regard(x)), w.p(x).born, x));
+                all[0]
+            }),
+        }
     };
     let craft = craft_of(w.p(heir));
     {
@@ -259,14 +316,21 @@ pub fn settle_household(w: &mut World, h: HouseId, gone: PersonId, why: Reason, 
             hh.craft = craft;
         }
     }
-    let sig = if economy::wealth_class(w, h) >= 3 { 2 } else { 1 };
-    let reason = if died { Reason::Inheritance } else { Reason::Custom };
-    let ev = w.ev(EventKind::Inherited, settle).actor(heir).patient(gone).a(wealth).b(plots as i32).sig(sig).reason(reason).cause(cause);
+    let sig = if economy::wealth_class(w, h) >= 3 || passed_over.is_some() { 2 } else { 1 };
+    let reason = if passed_over.is_some() {
+        Reason::Favour
+    } else if died {
+        Reason::Inheritance
+    } else {
+        Reason::Custom
+    };
+    let ev = w.ev(EventKind::Inherited, settle).actor(heir).patient(gone).third(passed_over).a(wealth).b(plots as i32).sig(sig).reason(reason).cause(cause).cause(favour);
     w.commit(ev);
 }
 
 /// A person living alone gives up their own hearth and joins a relative's household.
-pub fn move_in_with(w: &mut World, p: PersonId, host: PersonId) {
+/// `avoided`: the child whose roof custom would have chosen, when bad blood kept `p` from it.
+pub fn move_in_with(w: &mut World, p: PersonId, host: PersonId, avoided: PersonId) {
     let old = w.p(p).household;
     let target = w.p(host).household;
     let (from, to) = (w.p(p).home, w.h(target).settle);
@@ -277,7 +341,14 @@ pub fn move_in_with(w: &mut World, p: PersonId, host: PersonId) {
     if from == to {
         w.hm(target).plots += plots;
     }
-    let ev = w.ev(EventKind::TakenIn, to).actor(p).patient(host).a(from.0 as i32).b(to.0 as i32).reason(Reason::Kin);
+    let (reason, why) = if avoided.is_some() {
+        let sp = w.p(avoided).spouse;
+        let sore = [avoided, sp].into_iter().filter_map(|x| mind::tie(w, p, x).and_then(mind::chief_mod)).filter(|m| m.v < 0).min_by_key(|m| m.v);
+        (Reason::Feud, sore.map_or(EventId::NONE, |m| m.ev))
+    } else {
+        (Reason::Kin, EventId::NONE)
+    };
+    let ev = w.ev(EventKind::TakenIn, to).actor(p).patient(host).third(avoided).a(from.0 as i32).b(to.0 as i32).reason(reason).cause(why);
     let id = w.commit(ev);
     dissolve(w, old, p, Reason::Kin, id);
 }
@@ -317,6 +388,44 @@ fn join_household(w: &mut World, mover: PersonId, target: HouseId, follow: Perso
     if was_head {
         settle_household(w, old, mover, Reason::Marriage, cause);
     }
+}
+
+/// Between betrothal and wedding the two houses fall out over the terms
+/// (from the queue). Often it is patched up; sometimes the wedding is off.
+pub fn dispute(w: &mut World, m: PersonId, f: PersonId) {
+    if !(w.present(m) && w.present(f) && w.p(m).betrothed == f && w.p(f).betrothed == m) {
+        return;
+    }
+    let (hm, hf) = (w.h(w.p(m).household).head, w.h(w.p(f).household).head);
+    if hm == hf || !w.present(hm) || !w.present(hf) {
+        return;
+    }
+    let day = w.day;
+    let betrothal = w.p(m).betrothal;
+    let wedding_day = w.p(m).wedding_day;
+    let mut rng = Rng::keyed(w.seed, (m.0 as u64) << 32 | f.0 as u64, day as i64, P::DISPUTE);
+    let before = mind::mods_sum(w, hm, hf).min(mind::mods_sum(w, hf, hm));
+    let place = w.p(f).home;
+    let ev = w.ev(EventKind::Quarrel, place).actor(hm).patient(hf).a(8).sig(1).reason(if before < 0 { Reason::Feud } else { Reason::Chance }).cause(betrothal);
+    let quarrel = w.commit(ev);
+    let after = mind::mods_sum(w, hm, hf).min(mind::mods_sum(w, hf, hm));
+    let temper = (w.p(hm).traits.kind as i32 + w.p(hf).traits.kind as i32) / 2;
+    if !rng.permille((420 - temper * 3 + (-after - 30).max(0) * 8).clamp(120, 900) as u32) {
+        return; // they come to terms after all
+    }
+    // the prouder house breaks it off
+    let m_breaks = if hm == m { false } else if hf == f { true } else { w.p(hm).traits.kind < w.p(hf).traits.kind || rng.permille(300) };
+    let (breaker, left, head) = if m_breaks { (m, f, hm) } else { (f, m, hf) };
+    w.unschedule(wedding_day, Scheduled::Wedding(m, f));
+    for x in [m, f] {
+        let q = w.pm(x);
+        q.betrothed = PersonId::NONE;
+        q.betrothal = EventId::NONE;
+        q.wedding_day = 0;
+    }
+    w.tally.called_off += 1;
+    let ev = w.ev(EventKind::WeddingCalledOff, place).actor(breaker).patient(left).third(head).sig(2).reason(Reason::Feud).cause(quarrel).cause(betrothal);
+    w.commit(ev);
 }
 
 /// The wedding day of a betrothed pair (from the queue).
@@ -466,25 +575,27 @@ pub fn destination(w: &World, who: PersonId, from: SettleId, rng: &mut Rng) -> O
 }
 
 /// An unattached person moves to another settlement, or leaves the region.
-pub fn migrate_single(w: &mut World, p: PersonId, reason: Reason) {
+/// With `Reason::Feud`: `foe` is whom they cannot live beside, `why` the event behind it.
+pub fn migrate_single(w: &mut World, p: PersonId, reason: Reason, foe: PersonId, why: EventId) {
     let from = w.p(p).home;
     let old = w.p(p).household;
-    let cause = if reason == Reason::Shortage { w.s(from).shortage_event } else { EventId::NONE };
+    let feud = reason == Reason::Feud;
+    let cause = if reason == Reason::Shortage { w.s(from).shortage_event } else { why };
     let mut rng = Rng::keyed(w.seed, p.0 as u64, w.day as i64, P::MIGRATE);
     let dest = destination(w, p, from, &mut rng);
     let was_head = w.h(old).head == p;
     let Some((to, kin)) = dest else {
         // Nowhere in the region has room: out into the wider world.
-        if reason == Reason::Work && !rng.permille(400) {
+        if (reason == Reason::Work || feud) && !rng.permille(400) {
             return;
         }
-        leave_region(w, p, PersonId::NONE, reason, cause, 1);
+        leave_region(w, p, foe, reason, cause, if feud { 2 } else { 1 });
         if was_head {
             settle_household(w, old, p, reason, EventId::NONE);
         }
         return;
     };
-    let reason = if kin.is_some() { Reason::Kin } else { reason };
+    let reason = if kin.is_some() && !feud { Reason::Kin } else { reason };
     let portion = w.h(old).wealth / (w.h(old).members.len() as i32 + 3);
     w.hm(old).wealth -= portion;
     detach(w, p);
@@ -510,7 +621,7 @@ pub fn migrate_single(w: &mut World, p: PersonId, reason: Reason) {
     };
     let target = w.p(p).household;
     w.hm(target).wealth += portion;
-    let ev = w.ev(EventKind::Moved, to).actor(p).third(kin).a(from.0 as i32).b(to.0 as i32).reason(reason).cause(cause);
+    let ev = w.ev(EventKind::Moved, to).actor(p).third(if feud { foe } else { kin }).a(from.0 as i32).b(to.0 as i32).sig(if feud { 2 } else { 1 }).reason(reason).cause(cause);
     let moved = w.commit(ev);
     if let Some(h) = founded {
         let ev = w.ev(EventKind::HouseholdFounded, to).actor(p).a(h.0 as i32).sig(0).reason(Reason::Work).cause(moved);
@@ -522,10 +633,10 @@ pub fn migrate_single(w: &mut World, p: PersonId, reason: Reason) {
 }
 
 /// A whole household moves to another settlement, or leaves the region.
-pub fn migrate_family(w: &mut World, head: PersonId, reason: Reason) {
+pub fn migrate_family(w: &mut World, head: PersonId, reason: Reason, foe: PersonId, why: EventId) {
     let h = w.p(head).household;
     let from = w.h(h).settle;
-    let cause = if reason == Reason::Shortage { w.s(from).shortage_event } else { EventId::NONE };
+    let cause = if reason == Reason::Shortage { w.s(from).shortage_event } else { why };
     let mut rng = Rng::keyed(w.seed, head.0 as u64, w.day as i64, P::FAMILY_MOVE);
     let members = w.h(h).members.clone();
     match destination(w, head, from, &mut rng) {
@@ -541,9 +652,10 @@ pub fn migrate_family(w: &mut World, head: PersonId, reason: Reason) {
                 remove_sorted(&mut w.sm(from).residents, m);
                 insert_sorted(&mut w.sm(to).residents, m);
                 w.pm(m).home = to;
+                names::ensure_distinct(w, m);
             }
             grant_plots(w, h, 3);
-            let ev = w.ev(EventKind::Moved, to).actor(head).a(from.0 as i32).b(to.0 as i32).sig(2).reason(reason).cause(cause);
+            let ev = w.ev(EventKind::Moved, to).actor(head).third(foe).a(from.0 as i32).b(to.0 as i32).sig(2).reason(reason).cause(cause);
             let moved = w.commit(ev);
             for &m in &members {
                 if m != head {
@@ -561,7 +673,7 @@ pub fn migrate_family(w: &mut World, head: PersonId, reason: Reason) {
             if !free || (reason != Reason::Shortage && !rng.permille(500)) {
                 return;
             }
-            let left = leave_region(w, head, PersonId::NONE, reason, cause, 2);
+            let left = leave_region(w, head, foe, reason, cause, 2);
             for &m in &members {
                 if m != head {
                     leave_region(w, m, head, Reason::Kin, left, 0);
@@ -582,6 +694,8 @@ fn leave_region(w: &mut World, p: PersonId, follow: PersonId, reason: Reason, ca
     w.pm(p).left = Some(day);
     // A spouse who stays behind would be a bug elsewhere; families leave together.
     debug_assert!(spouse.is_none() || follow.is_some() || !w.present(spouse) || w.p(spouse).household == w.p(p).household);
+    w.pm(p).ties.clear();
+    w.pm(p).beliefs.clear();
     let ev = w.ev(EventKind::Left, home).actor(p).third(follow).sig(sig).reason(reason).cause(cause);
     w.commit(ev)
 }

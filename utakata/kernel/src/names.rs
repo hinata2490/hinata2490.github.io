@@ -86,6 +86,7 @@ pub const SOUNDS: [Sounds; 3] = [
         open: &[
             "ルチェ", "サヴィ", "ネリ", "ファビ", "マレ", "セレ", "ロレ", "ピエ", "エリ", "カミ", "ドナ", "リヴィ", "ソレ", "ナディ", "ベネ", "ミラ", "コラ", "タリ", "イザ", "フィオ",
             "ダリ", "パオ", "ロザ", "ジェラ", "アメ", "テレ", "ルカ", "シモ", "ヴァレ", "レナ", "ノエ", "マテ", "オルテ", "アルバ", "ティベ", "グイ", "カロ", "ニコ", "フラ", "ジュリ",
+            "アウレ", "ビア", "エミ", "ジャコ", "レオ", "マウ", "ラファ", "サンド", "ウベ", "ヴィオ", "ゼノ", "クラ", "ロモ", "ファウ", "ジルベ", "オノ", "ペッピ", "トゥ", "キア", "デメ",
         ],
         closed: &[],
         male_any: &[],
@@ -102,8 +103,9 @@ pub const SOUNDS: [Sounds; 3] = [
         open: &[
             "ゾラ", "タマ", "ヤロ", "オレ", "ゴラ", "ヴラ", "ミロ", "カジ", "ルボ", "ミハ", "トミ", "ダナ", "ボヤ", "ラダ", "ヴェラ", "ズデ", "ドブロ", "イヴァ", "ネダ", "スタ",
             "ジヴァ", "リュボ", "ヤナ", "ペト", "ボジェ", "カテ", "ヴィト", "オタ", "ドゥシャ", "ハナ",
+            "ブラニ", "ツヴェ", "ダヴォ", "ドラ", "ゴイ", "イリ", "ヨヴァ", "クレ", "ラザ", "ネナ", "スラ", "マリ", "ルジャ", "ビセ",
         ],
-        closed: &["イシュ", "ダル", "ミル", "ヴェス", "ボル", "ラド", "ゼム", "ボグ", "ヤン", "レフ", "ゴス", "ブラン", "スヴェト", "カシ"],
+        closed: &["イシュ", "ダル", "ミル", "ヴェス", "ボル", "ラド", "ゼム", "ボグ", "ヤン", "レフ", "ゴス", "ブラン", "スヴェト", "カシ", "ドラグ", "ヴラド", "ズラト", "ペタル", "ヴォイ", "ストヤ"],
         male_any: &["ク", "コ", "ミル", "スラフ", "ダン", "シュ", "ト", "ヴァン", "ミール", "テク"],
         male_open: &["ン", "ーシュ", "ル", "ヴォイ"],
         female_any: &["カ", "ナ", "シャ", "ミラ", "スラヴァ", "ニカ", "リナ"],
@@ -194,7 +196,7 @@ pub fn make_place(rng: &mut Rng, culture: u8) -> String {
     assemble(rng, s.open, s.closed, s.place_any, s.place_open, 2, 5)
 }
 
-pub const GIVEN_POOL: usize = 240;
+pub const GIVEN_POOL: usize = 400;
 pub const HOUSE_POOL: usize = 64;
 
 /// Generate the name stock of every culture.
@@ -258,19 +260,78 @@ pub fn pick_given(w: &World, rng: &mut Rng, culture: u8, sex: Sex, settle: Settl
     if settle.is_none() {
         return name;
     }
-    for _ in 0..12 {
+    for _ in 0..6 {
         if !given_in_use(w, settle, &name) {
             return name;
         }
         name = pool[rng.below(pool.len() as u32) as usize].clone();
     }
-    for _ in 0..8 {
-        if !name_taken(w, settle, house, &name) {
-            break;
+    // go through the whole stock for a name nobody living here carries
+    let mut used: Vec<&str> = w.s(settle).residents.iter().map(|&r| w.p(r).given.as_str()).collect();
+    used.sort_unstable();
+    let start = rng.below(pool.len() as u32) as usize;
+    for k in 0..pool.len() {
+        let cand = &pool[(start + k) % pool.len()];
+        if used.binary_search(&cand.as_str()).is_err() {
+            return cand.clone();
         }
-        name = pool[rng.below(pool.len() as u32) as usize].clone();
     }
+    // every name of the stock is in use here: a by-name will tell them apart
+    let _ = house;
     name
+}
+
+/// By-names people give to tell namesakes apart: looks and manner...
+const BYNAMES: &[&str] = &[
+    "赤毛の", "背高の", "小柄な", "巻き毛の", "そばかすの", "左利きの", "声の大きい", "無口な", "早足の", "色白の", "日に焼けた", "笑い上戸の", "えくぼの", "泣きぼくろの", "太い眉の", "のっぽの",
+    "猫背の", "早起きの", "歌のうまい", "力持ちの",
+];
+/// ...and where in the place somebody lives.
+const BYNAMES_PLACE: &[&str] = &["坂の上の", "辻の", "井戸端の", "はずれの", "社の裏の", "橋のたもとの", "門のそばの", "上手の", "下手の", "柳の下の"];
+
+fn bynames_of_terrain(t: Terrain) -> &'static [&'static str] {
+    match t {
+        Terrain::River => &["川べりの", "渡し場の", "土手の"],
+        Terrain::Coast => &["浜の", "岬の", "船着き場の"],
+        Terrain::Forest => &["森はずれの", "樫の木の"],
+        Terrain::Hill => &["丘の", "石垣の"],
+        Terrain::Mountain => &["峠の", "沢の", "岩場の"],
+        Terrain::Plain => &["畑中の", "風車の"],
+    }
+}
+
+/// Make sure nobody living in `p`'s settlement can be mistaken for `p`: if a
+/// namesake is there (same given name, same by-name or none), `p` gets a
+/// by-name that stays with them. Somebody who came from elsewhere is called
+/// after where they came from.
+pub fn ensure_distinct(w: &mut World, p: PersonId) {
+    let x = w.p(p);
+    if !x.present() {
+        return;
+    }
+    let home = x.home;
+    let clash = |w: &World, by: &str| w.s(home).residents.iter().any(|&r| r != p && w.p(r).given == w.p(p).given && w.p(r).byname == by);
+    if !clash(w, &x.byname) {
+        return;
+    }
+    let st = w.s(home);
+    let mut cands: Vec<String> = Vec::new();
+    if x.born_in.is_some() && x.born_in != home {
+        cands.push(format!("{}生まれの", w.s(x.born_in).name));
+    }
+    let mut rng = Rng::keyed(w.seed, p.0 as u64, home.0 as i64, P::BYNAME);
+    let mut stock: Vec<&str> = bynames_of_terrain(st.terrain).iter().chain(BYNAMES_PLACE.iter()).chain(BYNAMES.iter()).copied().collect();
+    // a keyed shuffle: which by-name sticks is the person's own
+    for i in (1..stock.len()).rev() {
+        stock.swap(i, rng.below(i as u32 + 1) as usize);
+    }
+    cands.extend(stock.into_iter().map(|b| b.to_string()));
+    cands.push(format!("{}家の", w.house_name(x.house)));
+    for k in 2..40 {
+        cands.push(format!("{}人目の", k));
+    }
+    let by = cands.into_iter().find(|b| !clash(w, b)).unwrap_or_default();
+    w.pm(p).byname = by;
 }
 
 /// Name for a newborn: sometimes a grandparent's name (nothing extra is
@@ -317,6 +378,11 @@ mod tests {
                     assert!(find_forbidden(part).is_none(), "{part}");
                 }
             }
+        }
+        // by-names: clean, and each ends so that a given name can follow
+        for by in BYNAMES.iter().chain(BYNAMES_PLACE).chain([Terrain::River, Terrain::Coast, Terrain::Forest, Terrain::Mountain, Terrain::Hill, Terrain::Plain].into_iter().flat_map(|t| bynames_of_terrain(t).iter())) {
+            assert!(find_forbidden(by).is_none(), "{by}");
+            assert!(by.ends_with('の') || by.ends_with('な') || by.ends_with('い'), "{by}");
         }
         for seed in 0..20u64 {
             let mut houses = Vec::new();
