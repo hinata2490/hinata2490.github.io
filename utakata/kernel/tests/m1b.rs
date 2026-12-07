@@ -81,7 +81,8 @@ fn check_text(s: &str, what: &str) {
 fn every_new_kind_reason_and_operator_occurs() {
     let mut friend_guardians = 0;
     for (seed, w) in [(SEED_A, later()), (SEED_B, other())] {
-        assert_eq!(w.day, 360 * 250);
+        // play begins beside a real trouble, so the start may lie a little after the pre-roll
+        assert_eq!(w.day, w.play_start + 360 * 100);
         for kind in EventKind::NEW_IN_M1B {
             let n = w.log.events.iter().filter(|e| e.kind == kind).count();
             println!("seed {seed}: {kind:?} x {n}");
@@ -493,7 +494,9 @@ fn lore_renders_at_every_stage() {
         }
         assert!(st.lore.len() <= lore::LORE_CAP + 24);
         assert!(st.lore.iter().filter(|l| l.stage == Stage::Legend).count() <= lore::LEGEND_CAP);
-        assert!(st.lore.iter().filter(|l| l.stage == Stage::Hearsay).count() <= lore::HEARSAY_CAP);
+        // the caps are kept at the turn of the year; news carried in since may wait until then
+        let year_began = utakata_kernel::time::year_start(utakata_kernel::time::year_of(w.day));
+        assert!(st.lore.iter().filter(|l| l.stage == Stage::Hearsay && l.learned < year_began).count() <= lore::HEARSAY_CAP);
         // a place does not tell one story twice
         let mut ids: Vec<EventId> = st.lore.iter().map(|l| l.event).collect();
         ids.sort();
@@ -673,6 +676,8 @@ fn disasters_leave_lore_graves_and_biographies() {
                 merchants += (e.kind == EventKind::MerchantCame || e.kind == EventKind::KinVisit) as u32;
                 fever_came |= e.kind == EventKind::EpidemicBegan;
             }
+            // a fever that walked in on the very day the roads were shut, after the shutting, came in all the same
+            fever_came |= w.log.at(open.place).iter().map(|&e| &w.log.events[e.ix()]).any(|e| e.kind == EventKind::EpidemicBegan && e.day == shut.day && e.id > shut.id);
             assert_eq!(merchants, 0, "seed {seed}: somebody came into {} while its roads were shut", w.s(open.place).name);
             assert_eq!(open.a == 1, !fever_came);
             let t = narrate::render_event(w, open);

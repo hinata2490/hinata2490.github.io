@@ -2844,12 +2844,13 @@ fn tell(w: &World, here: SettleId, l: &Lore, var: Variant, now: Day, by_carrier:
         }
     };
     let age = age_word(w, here, ev.day, now);
-    let pl = if local { String::new() } else { place.clone() };
+    // a story from elsewhere told as this place's own says so, where the place's own would not
+    let pl = if var.op == VarOp::PlaceLocal { format!("この{hk}で") } else if local { String::new() } else { place.clone() };
     match l.stage {
         Stage::Living => {
             let when = relative_text(now, ev.day);
             if local {
-                format!("{when}、{body}。{moral}")
+                format!("{when}、{pl}{body}。{moral}")
             } else {
                 match v {
                     0 => format!("{when}、{pl}{body}という。{moral}"),

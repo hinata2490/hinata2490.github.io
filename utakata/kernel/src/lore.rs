@@ -393,8 +393,15 @@ pub fn yearly(w: &mut World, s: SettleId) {
         }
         kept.push(l);
     }
-    // only so many old stories are kept alive: the strongest — and a place
-    // keeps its own before other people's (a few of those at most)
+    cap_stages(&mut kept);
+    let st = w.sm(s);
+    st.lore = kept;
+    trim(st, day);
+}
+
+/// Only so many old stories are kept alive: the strongest — and a place
+/// keeps its own before other people's (a few of those at most).
+fn cap_stages(kept: &mut Vec<Lore>) {
     for (stage, cap, far_cap) in [(Stage::Hearsay, HEARSAY_CAP, HEARSAY_FAR_CAP), (Stage::Legend, LEGEND_CAP, LEGEND_FAR_CAP)] {
         for far_only in [true, false] {
             loop {
@@ -408,9 +415,6 @@ pub fn yearly(w: &mut World, s: SettleId) {
             }
         }
     }
-    let st = w.sm(s);
-    st.lore = kept;
-    trim(st, day);
 }
 
 // ----- who knows ----------------------------------------------------------------------------------------
